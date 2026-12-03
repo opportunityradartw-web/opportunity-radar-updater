@@ -94,8 +94,38 @@ class GitHub:
         if data is not None:
             headers["Content-Type"] = "application/json"
         req = Request(API + path, data=None if data is None else json.dumps(data).encode(), headers=headers, method=method)
-        with self.opener.open(req, timeout=25) as response:
-            payload = response.read(2_000_001)
+        stage = ("WRITE_SNAPSHOT" if method == "PUT" else
+                 "READ_BRANCH" if path.startswith("/branches/") else "READ_EXISTING_SNAPSHOT")
+        try:
+            with self.opener.open(req, timeout=25) as response:
+                payload = response.read(2_000_001)
+        except HTTPError as exc:
+            # Print only fixed categories and tightly allowlisted response metadata.
+            # Never print request headers, raw response bodies or credentials.
+            if not (stage == "READ_EXISTING_SNAPSHOT" and exc.code == 404):
+                message = ""
+                try:
+                    value = json.loads(exc.read(8192)).get("message", "")
+                    if isinstance(value, str):
+                        message = value.lower()
+                except (ValueError, AttributeError, OSError):
+                    pass
+                if exc.headers.get("X-RateLimit-Remaining") == "0" or "rate limit" in message:
+                    reason = "RATE_LIMIT"
+                elif "resource not accessible" in message:
+                    reason = "TOKEN_PERMISSION"
+                elif "bad credentials" in message:
+                    reason = "BAD_CREDENTIALS"
+                elif "protected branch" in message or "repository rule" in message:
+                    reason = "BRANCH_RULE"
+                else:
+                    reason = "UNCLASSIFIED"
+                permissions = exc.headers.get("X-Accepted-GitHub-Permissions", "")
+                accepted = permissions if re.fullmatch(r"[a-z_]+=(?:read|write|admin)(?:[,; ]+[a-z_]+=(?:read|write|admin))*", permissions) else "unavailable"
+                print(json.dumps({"status": "GITHUB_API_ERROR", "stage": stage,
+                                  "http": exc.code, "reason": reason,
+                                  "required_permissions": accepted}), file=sys.stderr, flush=True)
+            raise
         if len(payload) > 2_000_000:
             raise ValueError("API response too large")
         return json.loads(payload)
@@ -103,10 +133,12 @@ class GitHub:
     def existing(self):
         # Verify branch access first. A missing file is allowed only for initial publication.
         self.api("/branches/" + BRANCH)
+        print("GITHUB_BRANCH_READ_OK", flush=True)
         try:
             current = self.api("/contents/" + FILE + "?ref=" + BRANCH)
         except HTTPError as exc:
             if exc.code == 404:
+                print("GITHUB_SNAPSHOT_NOT_CREATED_YET", flush=True)
                 return None
             raise
         if current.get("type") != "file" or current.get("encoding") != "base64":
