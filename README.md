@@ -1,2 +1,12 @@
-# opportunity-radar-updater
-機會雷達｜臺灣政府採購公開資料自動更新工具
+# 機會雷達｜獨立更新程式（待驗證）
+
+僅用於官方早期採購資訊：採購預告 [6574](https://data.gov.tw/dataset/6574)、公開閱覽 [7260](https://data.gov.tw/dataset/7260)、公開徵求 [7261](https://data.gov.tw/dataset/7261)。資料提供者：行政院公共工程委員會；[政府資料開放授權條款第 1 版](https://data.gov.tw/license)。正式公告、截止期限、更正、撤銷以政府電子採購網為準。
+
+本 repo 僅包含獨立更新程式及合成測試；不含原私人 repo 歷史。首次雲端驗收尚未完成，不啟用排程。
+
+- main 程式變更及手動 workflow 預設不發布：標準 runner、合成測試、官方三來源抓取及驗證。
+- 網站 OIDC 必須限制指定 repository ID、repo owner ID、main、指定 workflow、允許觸發事件、issuer、audience、期限，確認原子更新與失敗保留。
+- 完成網站授權後，手動選 publish=true，另一次三來源全通過才 PUT；匿名讀回逐位元組比對。
+- 全部驗收通過才加入 UTC 23:17 與 11:17 的排程（台灣 07:17、19:17）；免費標準 runner，不使用付費服務。
+- 不提交原始 XML、資料庫、憑證、原私人程式歷史或私人資料；不記錄 OIDC token。
+- 目前只有人工驗收方案，沒有已完成的雲端驗證或網站授權證據。
