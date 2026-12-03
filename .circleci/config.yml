@@ -53,7 +53,9 @@ workflows:
       - verify-only:
           filters:
             branches:
-              only: main
+              only:
+                - main
+                - /^review\/.+$/
   manual-publish:
     when: << pipeline.parameters.publish_candidate >>
     jobs:
