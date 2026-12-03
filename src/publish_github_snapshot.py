@@ -1,0 +1,187 @@
+"""Publish a fully verified public snapshot to one GitHub data branch, then read it back."""
+import argparse
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+REPO = "opportunityradartw-web/opportunity-radar-updater"
+API = "https://api.github.com/repos/" + REPO
+RAW = "https://raw.githubusercontent.com/" + REPO
+BRANCH = "data"
+FILE = "data/notices.json"
+ORIGIN = "https://opportunity-radar-tw.notablebuckle256.chatgpt.site"
+DATASETS = {"6574", "7260", "7261"}
+MAX_BYTES = 900_000
+TAIPEI = timezone(timedelta(hours=8))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def validate(payload, *, fresh=False):
+    if not 0 < len(payload) <= MAX_BYTES:
+        raise ValueError("snapshot size outside bounds")
+    obj = json.loads(payload, object_pairs_hook=unique_object)
+    if type(obj) is not dict or set(obj) != {"schema", "generatedAt", "observations", "rows"} or type(obj["schema"]) is not int or obj["schema"] != 1:
+        raise ValueError("unexpected snapshot schema")
+    generated = datetime.fromisoformat(obj["generatedAt"])
+    now = datetime.now(timezone.utc)
+    if generated.tzinfo is None or generated > now + timedelta(minutes=2):
+        raise ValueError("invalid generation timestamp")
+    if fresh and generated < now - timedelta(minutes=15):
+        raise ValueError("candidate is not fresh")
+    obs = obj["observations"]
+    if type(obs) is not dict or set(obs) != DATASETS:
+        raise ValueError("missing sources")
+    times = {}
+    for dataset, entry in obs.items():
+        if type(entry) is not dict or set(entry) != {"observedAt", "sha256"} or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
+            raise ValueError("invalid source receipt")
+        observed = datetime.strptime(entry["observedAt"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TAIPEI)
+        if observed > generated + timedelta(seconds=1) or (fresh and generated - observed > timedelta(minutes=15)):
+            raise ValueError("invalid observation timestamp")
+        times[dataset] = observed
+    rows = obj["rows"]
+    if type(rows) is not list or not rows:
+        raise ValueError("empty snapshot")
+    found = set()
+    for row in rows:
+        if type(row) is not dict or set(row) != {"dataset", "title", "agency", "caseId", "period"} or row["dataset"] not in DATASETS:
+            raise ValueError("unexpected row schema")
+        for value in row.values():
+            if type(value) is not str or not value or len(value.encode("utf-16-le")) // 2 > 2000 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+                raise ValueError("invalid display value")
+        found.add(row["dataset"])
+    if found != DATASETS:
+        raise ValueError("source missing displayable records")
+    return generated, times, len(rows)
+
+
+def require_newer(candidate, old):
+    if candidate[0] <= old[0] or any(candidate[1][key] < old[1][key] for key in DATASETS):
+        raise ValueError("stale or out-of-order candidate")
+
+
+class GitHub:
+    def __init__(self, token):
+        if not token:
+            raise ValueError("publisher context missing")
+        self.token = token
+        self.opener = build_opener(NoRedirect())
+
+    def api(self, path, *, method="GET", data=None):
+        headers = {"Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json",
+                   "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "OpportunityRadarPublisher/1"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = Request(API + path, data=None if data is None else json.dumps(data).encode(), headers=headers, method=method)
+        with self.opener.open(req, timeout=25) as response:
+            payload = response.read(2_000_001)
+        if len(payload) > 2_000_000:
+            raise ValueError("API response too large")
+        return json.loads(payload)
+
+    def existing(self):
+        # Verify branch access first. A missing file is allowed only for initial publication.
+        self.api("/branches/" + BRANCH)
+        try:
+            current = self.api("/contents/" + FILE + "?ref=" + BRANCH)
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise
+        if current.get("type") != "file" or current.get("encoding") != "base64":
+            raise ValueError("existing snapshot unavailable")
+        previous = base64.b64decode(current["content"].replace("\n", ""), validate=True)
+        return current["sha"], previous
+
+    def put(self, payload, sha):
+        body = {"message": "Publish verified procurement snapshot [skip ci]", "branch": BRANCH,
+                "content": base64.b64encode(payload).decode("ascii")}
+        if sha is not None:
+            body["sha"] = sha  # GitHub rejects an outdated blob SHA; never force write.
+        result = self.api("/contents/" + FILE, method="PUT", data=body)
+        commit = result["commit"]["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("invalid commit receipt")
+        return commit
+
+
+def read_public(ref, payload):
+    # Deliberately anonymous and no redirects. Origin tests browser cross-origin policy.
+    req = Request(RAW + "/" + ref + "/" + FILE,
+                  headers={"Cache-Control": "no-cache", "Origin": ORIGIN, "Accept": "application/json",
+                           "User-Agent": "OpportunityRadarReadback/1"})
+    with build_opener(NoRedirect()).open(req, timeout=15) as response:
+        if response.status != 200 or response.headers.get("Access-Control-Allow-Origin") not in ("*", ORIGIN):
+            raise ValueError("public readback or CORS denied")
+        if response.read(len(payload) + 1) != payload:
+            raise ValueError("public bytes differ")
+
+
+def publish(client, payload, reader=read_public, sleep=time.sleep):
+    candidate = validate(payload, fresh=True)
+    previous = client.existing()
+    sha = None
+    if previous is not None:
+        sha, old = previous
+        require_newer(candidate, validate(old))
+    # If this request fails or times out, the remote outcome must be checked, not blindly retried.
+    commit = client.put(payload, sha)
+    print(json.dumps({"status": "COMMITTED_READBACK_PENDING", "commit": commit,
+                      "sha256": hashlib.sha256(payload).hexdigest()}), flush=True)
+    reader(commit, payload)
+    # Branch URLs can lag behind immutable commit URLs. Retry read-only, not the write.
+    for attempt in range(4):
+        try:
+            reader(BRANCH, payload)
+            break
+        except (OSError, ValueError):
+            if attempt == 3:
+                raise
+            sleep(10)
+    print(json.dumps({"status": "GITHUB_READBACK_VERIFIED", "commit": commit,
+                      "rows": candidate[2], "sha256": hashlib.sha256(payload).hexdigest()}))
+    return commit
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("snapshot", type=Path)
+    args = parser.parse_args()
+    if os.environ.get("CIRCLE_BRANCH") != "main" or os.environ.get("CIRCLE_PROJECT_REPONAME") != "opportunity-radar-updater" or os.environ.get("CIRCLE_PROJECT_USERNAME") != "opportunityradartw-web":
+        raise ValueError("unexpected publishing project or branch")
+    with args.snapshot.open("rb") as stream:
+        payload = stream.read(MAX_BYTES + 1)
+    try:
+        publish(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload)
+    except HTTPError as exc:
+        print("PUBLISH_OR_READBACK_FAILED HTTP " + str(exc.code) + "; inspect remote state before retry", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print("PUBLISH_OR_READBACK_FAILED " + type(exc).__name__ + "; inspect remote state before retry", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
