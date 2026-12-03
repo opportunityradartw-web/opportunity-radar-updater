@@ -1,0 +1,32 @@
+version: 2.1
+
+jobs:
+  verify-only:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Run synthetic validation and rollback tests
+          command: timeout 60s env PYTHONPATH=src python3 -B -m unittest discover -s tests -v
+      - run:
+          name: Fetch and verify all three official feeds
+          command: |
+            set -eu
+            work="$(mktemp -d)"
+            trap 'rm -rf "$work"' EXIT
+            timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
+            sha256sum "$work/notices.json"
+          no_output_timeout: 4m
+      - run:
+          name: Read existing public website snapshot without authentication
+          command: timeout 45s python3 -B src/check_public_snapshot.py
+
+workflows:
+  verify-only:
+    jobs:
+      - verify-only:
+          filters:
+            branches:
+              only: main

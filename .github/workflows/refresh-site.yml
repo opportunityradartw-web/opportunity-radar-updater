@@ -1,8 +1,5 @@
 name: Refresh public procurement site
 on:
-  push:
-    branches: [main]
-    paths: ['src/**', 'tests/**', '.github/workflows/refresh-site.yml']
   workflow_dispatch:
     inputs:
       publish:
