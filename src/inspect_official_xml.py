@@ -31,12 +31,17 @@ def _decode_xml(payload):
 
 def _record_nodes(root):
     direct = list(root)
-    rows = [node for node in direct if list(node)]
+    rows = direct
     if len(direct) == 1:
         nested = list(direct[0])
         nested_names = {local_name(item.tag) for item in nested}
         if nested and len(nested_names) == 1 and all(list(item) for item in nested):
             rows = nested
+    # Never silently discard an empty row or a non-record element.
+    if any(not list(node) for node in rows):
+        raise ProfileError("empty or unexpected record element")
+    if len({local_name(node.tag) for node in rows}) > 1:
+        raise ProfileError("mixed record element names")
     return rows
 
 
@@ -49,8 +54,8 @@ def _parse_rows(payload):
     for record in records:
         row = defaultdict(list)
         for child in list(record):
-            if not isinstance(child.tag, str):
-                continue
+            if not isinstance(child.tag, str) or list(child):
+                raise ProfileError("unexpected nested field element")
             name = local_name(child.tag)
             value = "".join(child.itertext()).strip()
             row[name].append(value)

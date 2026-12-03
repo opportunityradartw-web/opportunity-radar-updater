@@ -204,8 +204,14 @@ def main():
         raise ValueError("unexpected publishing project or branch")
     with args.snapshot.open("rb") as stream:
         payload = stream.read(MAX_BYTES + 1)
+    from publication_guard import GuardRejected, parse_policy, publish_guarded
     try:
-        publish(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload)
+        policy = parse_policy(os.environ.get("RADAR_COUNT_POLICY"))
+        publish_guarded(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload,
+                        policy=policy, reader=read_public, sleep=time.sleep)
+    except GuardRejected as exc:
+        print("GUARD_REJECTED " + str(exc), file=sys.stderr)
+        return 1
     except HTTPError as exc:
         print("PUBLISH_OR_READBACK_FAILED HTTP " + str(exc.code) + "; inspect remote state before retry", file=sys.stderr)
         return 1
