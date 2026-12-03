@@ -48,7 +48,10 @@ jobs:
 workflows:
   verify-only:
     when:
-      not: << pipeline.parameters.publish_candidate >>
+      and:
+        - not: << pipeline.parameters.publish_candidate >>
+        - not:
+            equal: [schedule, << pipeline.trigger.type >>]
     jobs:
       - verify-only:
           filters:
@@ -57,7 +60,11 @@ workflows:
                 - main
                 - /^review\/.+$/
   manual-publish:
-    when: << pipeline.parameters.publish_candidate >>
+    when:
+      and:
+        - << pipeline.parameters.publish_candidate >>
+        - not:
+            equal: [schedule, << pipeline.trigger.type >>]
     jobs:
       - approve-publication:
           type: approval
@@ -72,3 +79,13 @@ workflows:
           filters:
             branches:
               only: main
+
+  scheduled-publish:
+    when:
+      and:
+        - equal: [schedule, << pipeline.trigger.type >>]
+        - equal: [main, << pipeline.git.branch >>]
+    jobs:
+      - publish-candidate:
+          serial-group: opportunity-radar-updater/data-publication
+          context: radar-snapshot-scheduled-publisher
