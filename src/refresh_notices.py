@@ -32,6 +32,30 @@ def build_snapshot(snapshots):
                 observations=observations, rows=rows)
 
 
+def source_diagnostics(snapshots, snapshot):
+    """Report aggregate source coverage, without changing public schema or exposing rows."""
+    diagnostics = {}
+    for dataset, source in snapshots:
+        summary = source.summary
+        projected = sum(row['dataset'] == dataset for row in snapshot['rows'])
+        held_events = sum(len(case['events']) for case in source.cases if not case['displayable'])
+        held_rows = sum(len(case['source_rows']) for case in source.cases if not case['displayable'])
+        if projected + held_events != summary['event_count']:
+            raise ValueError('source projection count mismatch')
+        diagnostics[dataset] = {
+            'raw_records': summary['record_count'],
+            'cases': summary['case_count'],
+            'events': summary['event_count'],
+            'duplicates_collapsed': summary['duplicate_rows_collapsed'],
+            'conflicting_event_groups': summary['conflicting_event_groups'],
+            'quarantined_cases': summary['quarantined_cases'],
+            'held_events': held_events,
+            'held_raw_records': held_rows,
+            'projected_rows': projected,
+        }
+    return diagnostics
+
+
 def replace_snapshot(target, snapshot):
     pending = None
     try:
@@ -72,12 +96,14 @@ def main():
             snapshots = [(dataset, download_verified(root, dataset))
                          for dataset in NOTICE_SOURCES]
             snapshot = build_snapshot(snapshots)
+            diagnostics = source_diagnostics(snapshots, snapshot)
         replace_snapshot(target, snapshot)
     except Exception as exc:
         print(f'REFRESH_FAILED {type(exc).__name__}: previous snapshot preserved', file=sys.stderr)
         return 1
     print(json.dumps({'status': 'VERIFIED', 'rows': len(snapshot['rows']),
-                      'observations': snapshot['observations']}, ensure_ascii=True))
+                      'observations': snapshot['observations'],
+                      'source_diagnostics': diagnostics}, ensure_ascii=True))
     return 0
 
 

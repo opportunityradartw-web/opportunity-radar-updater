@@ -35,6 +35,8 @@ jobs:
           command: timeout 60s env PYTHONPATH=src python3 -B -m unittest discover -s tests -v
       - run:
           name: Verify all sources and publish GitHub data snapshot
+          environment:
+            RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
           command: |
             set -eu
             work="$(mktemp -d)"
@@ -61,6 +63,7 @@ workflows:
             branches:
               only: main
       - publish-candidate:
+          serial-group: opportunity-radar-updater/data-publication
           context: radar-snapshot-publisher
           requires:
             - approve-publication
