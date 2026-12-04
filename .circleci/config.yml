@@ -29,6 +29,15 @@ jobs:
       - image: cimg/python:3.12
     resource_class: small
     steps:
+      - run:
+          name: Reject publisher credentials in read-only job
+          command: |
+            set -eu
+            if [ -n "${RADAR_GITHUB_TOKEN:-}" ] || [ -n "${RADAR_SCHEDULED_GITHUB_TOKEN:-}" ]; then
+              printf '%s\n' 'PUBLISH_CREDENTIAL_ISOLATION_FAILED' >&2
+              exit 1
+            fi
+            printf '%s\n' 'READ_ONLY_CREDENTIAL_ISOLATION_OK'
       - checkout
       - run:
           name: Run synthetic validation and rollback tests
@@ -67,6 +76,8 @@ jobs:
           environment:
             RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
             COUNT_REVIEW_RECEIPT: << parameters.count_review_receipt >>
+            SCHEDULED_PUBLICATION: "false"
+            RADAR_PUBLISH_TRIGGER: "<< pipeline.trigger.type >>"
           command: |
             set -eu
             work="$(mktemp -d)"
@@ -92,8 +103,7 @@ workflows:
     when:
       and:
         - << pipeline.parameters.publish_candidate >>
-        - not:
-            equal: [schedule, << pipeline.trigger.type >>]
+        - equal: [api, << pipeline.trigger.type >>]
     jobs:
       - approve-publication:
           type: approval

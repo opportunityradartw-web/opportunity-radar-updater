@@ -236,6 +236,21 @@ def publish(client, payload, reader=read_public, sleep=time.sleep):
     return commit
 
 
+def publication_token(env, approval):
+    """Defence in depth only; CI environment variables are not identity proofs."""
+    if env.get("CIRCLECI") != "true" or env.get("CIRCLE_JOB") != "publish-candidate":
+        raise ValueError("PUBLISH_JOB_REQUIRED")
+    mode = env.get("SCHEDULED_PUBLICATION")
+    trigger = env.get("RADAR_PUBLISH_TRIGGER")
+    manual = env.get("RADAR_GITHUB_TOKEN")
+    scheduled = env.get("RADAR_SCHEDULED_GITHUB_TOKEN")
+    if mode == "false" and trigger == "api" and manual and not scheduled:
+        return manual
+    if mode == "true" and trigger == "schedule" and scheduled and not manual and not approval:
+        return scheduled
+    raise ValueError("PUBLISH_CONTEXT_MISMATCH")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
@@ -248,7 +263,8 @@ def main():
     from publication_guard import GuardRejected, parse_policy, publish_guarded
     try:
         policy = parse_policy(os.environ.get("RADAR_COUNT_POLICY"))
-        publish_guarded(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload,
+        token = publication_token(os.environ, args.count_review_receipt)
+        publish_guarded(GitHub(token), payload,
                         policy=policy, reader=read_public, sleep=time.sleep,
                         approval=args.count_review_receipt)
     except GuardRejected as exc:
