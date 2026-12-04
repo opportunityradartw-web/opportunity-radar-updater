@@ -101,7 +101,10 @@ class _RoutineClient:
         if blob_sha(old) != sha:
             raise GuardRejected("BASELINE_BLOB_MISMATCH")
         review = count_review(self._candidate, old, policy=self._policy)
-        receipt = review_receipt(self._candidate, old, self._client.baseline_commit)
+        baseline_commit = getattr(self._client, "baseline_commit", None)
+        if type(baseline_commit) is not str or not re.fullmatch(r"[0-9a-f]{40}", baseline_commit):
+            raise GuardRejected("BASELINE_COMMIT_INVALID")
+        receipt = review_receipt(self._candidate, old, baseline_commit)
         print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
                          sort_keys=True), flush=True)
         needs_review = any(item["review_required"] for item in review.values())
