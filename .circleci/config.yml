@@ -23,6 +23,7 @@ jobs:
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
             sha256sum "$work/notices.json"
+            timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json"
           no_output_timeout: 4m
   publish-candidate:
     docker:
