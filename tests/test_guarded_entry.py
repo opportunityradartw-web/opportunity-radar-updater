@@ -31,7 +31,9 @@ class GuardedEntryTests(unittest.TestCase):
         self.client.baseline_commit = "c" * 40
         self.client.existing.return_value = (blob_sha(self.old), self.old)
         self.client.put.return_value = "a" * 40
-        self.env = {"CIRCLE_BRANCH": "main", "CIRCLE_PROJECT_REPONAME": "opportunity-radar-updater",
+        self.env = {"CIRCLECI": "true", "CIRCLE_JOB": "publish-candidate",
+                    "SCHEDULED_PUBLICATION": "false", "RADAR_PUBLISH_TRIGGER": "api",
+                    "CIRCLE_BRANCH": "main", "CIRCLE_PROJECT_REPONAME": "opportunity-radar-updater",
                     "CIRCLE_PROJECT_USERNAME": "opportunityradartw-web", "RADAR_GITHUB_TOKEN": "synthetic-not-a-token",
                     "RADAR_COUNT_POLICY": json.dumps(dict.fromkeys(publisher.DATASETS, 20))}
         self.candidate = snapshot(self.counts)
@@ -180,3 +182,35 @@ class GuardedEntryTests(unittest.TestCase):
         self.assertIn("PUBLISH_OR_READBACK_FAILED", err)
         self.client.put.assert_called_once()
         reader.assert_not_called()
+
+    def test_wrong_job_never_creates_publisher(self):
+        for overrides in ({"CIRCLE_JOB": "verify-only"}, {"CIRCLECI": "false"},
+                          {"RADAR_PUBLISH_TRIGGER": "webhook"}, {"SCHEDULED_PUBLICATION": "invalid"}):
+            with self.subTest(overrides=overrides):
+                code, _, err, factory, reader = self.invoke(env={**self.env, **overrides})
+                self.assertEqual(code, 1)
+                self.assertIn("PUBLISH_OR_READBACK_FAILED ValueError", err)
+                factory.assert_not_called()
+                reader.assert_not_called()
+
+    def test_mixed_credentials_never_create_publisher(self):
+        code, _, err, factory, _ = self.invoke(env={**self.env, "RADAR_SCHEDULED_GITHUB_TOKEN": "synthetic-other"})
+        self.assertEqual(code, 1)
+        factory.assert_not_called()
+        self.assertNotIn("synthetic-other", err)
+
+    def test_scheduled_uses_only_scheduled_token(self):
+        env = {k: v for k, v in self.env.items() if k != "RADAR_GITHUB_TOKEN"}
+        env.update(SCHEDULED_PUBLICATION="true", RADAR_PUBLISH_TRIGGER="schedule",
+                   RADAR_SCHEDULED_GITHUB_TOKEN="synthetic-scheduled")
+        code, _, _, factory, _ = self.invoke(env=env)
+        self.assertEqual(code, 0)
+        factory.assert_called_once_with("synthetic-scheduled")
+
+    def test_scheduled_rejects_manual_approval_and_missing_token(self):
+        env = {k: v for k, v in self.env.items() if k != "RADAR_GITHUB_TOKEN"}
+        env.update(SCHEDULED_PUBLICATION="true", RADAR_PUBLISH_TRIGGER="schedule")
+        for supplied, approval in ((env, ""), ({**env, "RADAR_SCHEDULED_GITHUB_TOKEN": "synthetic-scheduled"}, "f" * 64)):
+            code, _, _, factory, _ = self.invoke(env=supplied, approval=approval)
+            self.assertEqual(code, 1)
+            factory.assert_not_called()
