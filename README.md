@@ -11,6 +11,11 @@
 - 不提交原始 XML、資料庫、憑證、原私人程式歷史或私人資料；不記錄 OIDC token。
 - 原網站直寫方案保留但未驗證；不使用該方案作為 CircleCI 發布路徑。
 
+## 長期來源排除政策
+
+所有者 2026-12-04 決策：永久排除臺南市專屬採購公告與其他臺南專屬資料來源；不再抓取、更新、顯示、診斷 API、尋找替代來源或主動重啟研究。工程會全國性資料自然包含的臺南案件照常收錄，不設地理過濾。歷史程式與紀錄僅供追溯，不是待辦；只有所有者明確撤銷此決策才能改變。
+現行候選為工程會三資料集及臺中社會局、臺中地政局、國產署、台糖、港務。正式自動發布尚未啟用；現況見 [五來源候選](docs/local-source-automation.md) 與 [PR #2](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/2)。
+
 ## CircleCI 免費執行替代方案
 
 已加入 [CircleCI 唯讀驗證設定](.circleci/config.yml) 與 [驗收文件](docs/circleci-validation.md)。未啟用 CircleCI 排程；GitHub Actions 不再因 push 自動執行。
