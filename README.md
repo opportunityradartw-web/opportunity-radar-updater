@@ -1,20 +1,23 @@
-# 機會雷達｜獨立更新程式（待驗證）
+# 機會雷達｜獨立資料更新器
 
-僅用於官方早期採購資訊：採購預告 [6574](https://data.gov.tw/dataset/6574)、公開閱覽 [7260](https://data.gov.tw/dataset/7260)、公開徵求 [7261](https://data.gov.tw/dataset/7261)。資料提供者：行政院公共工程委員會；[政府資料開放授權條款第 1 版](https://data.gov.tw/license)。正式公告、截止期限、更正、撤銷以政府電子採購網為準。
+機會雷達公開資料的獨立更新程式：抓取官方來源、驗證、產生快照與受控發布。不含私人 repository 歷史。
 
-本 repo 僅包含獨立更新程式及合成測試；不含原私人 repo 歷史。2026-12-03 CircleCI 已完成三來源抓取及合成測試（1430 筆）；原網站匿名雲端讀取回 403，不啟用排程。
+## 資料範圍
+現行 main：行政院公共工程委員會提供的採購預告 [6574](https://data.gov.tw/dataset/6574)、公開閱覽 [7260](https://data.gov.tw/dataset/7260)、公開徵求 [7261](https://data.gov.tw/dataset/7261)。依 [政府資料開放授權條款第 1 版](https://data.gov.tw/license) 使用；這些為早期資訊，不等同正式招標。正式公告、資格、期限、更正及撤銷以 [政府電子採購網](https://web.pcc.gov.tw/) 為準。
 
-- GitHub Actions 僅保留手動備援，預設不發布：標準 runner、合成測試、官方三來源抓取及驗證。
-- 網站 OIDC 必須限制指定 repository ID、repo owner ID、main、指定 workflow、允許觸發事件、issuer、audience、期限，確認原子更新與失敗保留。
-- 完成網站授權後，手動選 publish=true，另一次三來源全通過才 PUT；匿名讀回逐位元組比對。
-- 全部驗收通過才加入 UTC 23:17 與 11:17 的排程（台灣 07:17、19:17）；免費標準 runner，不使用付費服務。
-- 不提交原始 XML、資料庫、憑證、原私人程式歷史或私人資料；不記錄 OIDC token。
-- 原網站直寫方案保留但未驗證；不使用該方案作為 CircleCI 發布路徑。
+其他五組機關來源的自動更新仍在候選整合及驗收階段。臺南市專屬來源不納入，不抓取、不更新；全國性工程會資料自然包含的臺南案件照常收錄。
 
-## CircleCI 免費執行替代方案
+## 架構與操作
+- main：更新程式、合成測試、驗證與發布設定。
+- data：公開 JSON 快照；[浮動資料 URL](https://raw.githubusercontent.com/opportunityradartw-web/opportunity-radar-updater/data/data/notices.json)。資料已存在，不表示定期發布已完成。
+- CircleCI：主要唯讀驗證與受控人工發布環境；既有唯讀排程已有執行證據。最新排程、限制與驗收結果以實際平台證據為準。
+- GitHub Actions：手動備援，不作自動發布。
+- 定期正式寫入仍待候選整合、安全驗收及獨立核准。參見 [#2 定期發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/2) 與 [#4 人工發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/4)。
 
-已加入 [CircleCI 唯讀驗證設定](.circleci/config.yml) 與 [驗收文件](docs/circleci-validation.md)。未啟用 CircleCI 排程；GitHub Actions 不再因 push 自動執行。
+## 安全與營運
+- 預設唯讀，人工發布須核准；三來源同進同退，驗證失敗保留最後有效快照與原觀察時間。不得以缺資料當零筆、以歷史成功當本次驗收。
+- 寫入需條件更新及匿名固定／浮動 URL 讀回；不得盲目重試寫入。48 小時時效警示不構成降低驗證標準的理由。
+- 不提交原始 XML、憑證、私人資料或敏感日誌；不把 token 放入前端。免費方案、零額外費用，不升級、不加購。
+- 正式發布、排程、Context、權限、憑證及費用變動另行核准；固定 revision 驗收期間不得更動 main（含文件提交合併）。
 
-## GitHub 公開資料中心
-
-已準備 [手動發布與安全驗收流程](docs/github-data-publication.md)。尚未設定發布憑證、完成 GitHub 資料寫入及網站切換，排程保持關閉。
+操作規程：[CircleCI 驗收](docs/circleci-validation.md)、[公開資料發布](docs/github-data-publication.md)。舊網站直寫及 OIDC 方案非現行 CircleCI 發布路徑；不要沿用歷史排程時間或參數。
