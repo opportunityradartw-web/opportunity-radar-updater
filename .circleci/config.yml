@@ -161,7 +161,7 @@ jobs:
       - run:
           name: Encode receipt bit in GitHub status (success = 1; failure = 0)
           command: |
-            python3 -c 'import json,sys; v=json.load(open("/tmp/radar-diagnosis/receipt.json"))["code"]; assert isinstance(v,int) and 0<=v<=8; sys.exit(0 if v & (1 << << parameters.bit >>) else 1)'
+            python3 -c 'import json,sys; v=json.load(open("/tmp/radar-diagnosis/receipt.json"))["code"]; assert isinstance(v,int) and 0<=v<=8; sys.exit(0 if (v // (2 ** << parameters.bit >>)) % 2 else 1)'
 
 workflows:
   verify-only:
@@ -270,9 +270,12 @@ workflows:
                 - review/scheduled-publication
 
   tainan-stage-diagnosis:
-    when: >-
-      pipeline.git.branch == "review/scheduled-publication"
-      and (pipeline.git.commit.subject or "") starts-with "[tainan-diagnose] "
+    when:
+      and:
+        - equal: [review/scheduled-publication, << pipeline.git.branch >>]
+        - not: << pipeline.parameters.publish_candidate >>
+        - not:
+            equal: [schedule, << pipeline.trigger.type >>]
     jobs:
       - tainan-stage-collect
       - tainan-stage-bit:
