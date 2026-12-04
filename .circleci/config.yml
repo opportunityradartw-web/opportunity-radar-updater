@@ -129,24 +129,39 @@ jobs:
             timeout 210s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
-  diagnose-tainan-category:
-    parameters:
-      category:
-        type: string
+  tainan-stage-collect:
     docker:
       - image: cimg/python:3.12
     resource_class: small
     steps:
       - checkout
       - run:
-          name: Fetch and validate one official Tainan category
+          name: Collect sanitized failure-stage receipt once
           command: |
             set -eu
             test -z "${RADAR_GITHUB_TOKEN:-}"
             test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
             test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
-            timeout 135s python3 -B src/diagnose_tainan_category.py "<< parameters.category >>"
-          no_output_timeout: 3m
+            timeout 400s python3 -B src/diagnose_tainan_stages.py
+          no_output_timeout: 7m
+      - persist_to_workspace:
+          root: /tmp/radar-diagnosis
+          paths:
+            - receipt.json
+  tainan-stage-bit:
+    parameters:
+      bit:
+        type: integer
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - attach_workspace:
+          at: /tmp/radar-diagnosis
+      - run:
+          name: Encode receipt bit in GitHub status (success = 1; failure = 0)
+          command: |
+            python3 -c 'import json,sys; v=json.load(open("/tmp/radar-diagnosis/receipt.json"))["code"]; assert isinstance(v,int) and 0<=v<=8; sys.exit(0 if v & (1 << << parameters.bit >>) else 1)'
 
 workflows:
   verify-only:
@@ -173,26 +188,7 @@ workflows:
             branches:
               only:
                 - main
-                - /^review\/.+$/
-              ignore: review/scheduled-publication
-      - diagnose-tainan-category:
-          name: tainan-engineering
-          category: engineering
-          filters:
-            branches:
-              only: review/scheduled-publication
-      - diagnose-tainan-category:
-          name: tainan-goods
-          category: goods
-          filters:
-            branches:
-              only: review/scheduled-publication
-      - diagnose-tainan-category:
-          name: tainan-services
-          category: services
-          filters:
-            branches:
-              only: review/scheduled-publication
+                - review/manual-publication
   manual-publish:
     when:
       and:
@@ -272,3 +268,30 @@ workflows:
               only:
                 - main
                 - review/scheduled-publication
+
+  tainan-stage-diagnosis:
+    when: >-
+      pipeline.git.branch == "review/scheduled-publication"
+      and (pipeline.git.commit.subject or "") starts-with "[tainan-diagnose] "
+    jobs:
+      - tainan-stage-collect
+      - tainan-stage-bit:
+          name: tainan-code-bit-0
+          bit: 0
+          requires:
+            - tainan-stage-collect
+      - tainan-stage-bit:
+          name: tainan-code-bit-1
+          bit: 1
+          requires:
+            - tainan-stage-collect
+      - tainan-stage-bit:
+          name: tainan-code-bit-2
+          bit: 2
+          requires:
+            - tainan-stage-collect
+      - tainan-stage-bit:
+          name: tainan-code-bit-3
+          bit: 3
+          requires:
+            - tainan-stage-collect
