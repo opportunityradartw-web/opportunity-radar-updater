@@ -17,7 +17,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 
 from refresh_taichung_public import project as project_social
 from source_registry import SOURCES
-from tainan_notices import snapshot_lock
+from snapshot_lock import snapshot_lock
 
 MAX_BYTES = 2_000_000
 MAX_ROWS = 10_000

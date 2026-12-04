@@ -173,7 +173,7 @@ class GitHub:
         if (getattr(self, "_write_attempted", False) or not isinstance(baseline, str)
                 or not re.fullmatch(r"[0-9a-f]{40}", baseline) or not files):
             raise ValueError("UNVERIFIED_ATOMIC_WRITE")
-        allowed = {FILE, "data/tainan.json", "data/taichung-plan.json", "data/taichung-land.json",
+        allowed = {FILE, "data/taichung-plan.json", "data/taichung-land.json",
                    "data/fnp-lease.json", "data/taisugar-landscape.json", "data/twport-hq.json"}
         if not set(files) <= allowed or any(type(b) is not bytes or not 0 < len(b) <= MAX_BYTES for b in files.values()):
             raise ValueError("INVALID_PUBLIC_FILES")

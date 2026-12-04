@@ -80,11 +80,8 @@ jobs:
             fi
           no_output_timeout: 4m
       - run:
-          name: Verify six independent local sources (no publication)
-          command: |
-            if [ "$CIRCLE_BRANCH" != "review/scheduled-publication" ]; then
-              timeout 1000s python3 -B src/refresh_local_sources.py
-            fi
+          name: Verify five independent local sources (no publication)
+          command: timeout 900s python3 -B src/refresh_local_sources.py
           no_output_timeout: 5m
   publish-candidate:
     parameters:
@@ -121,7 +118,7 @@ jobs:
               : "${RADAR_GITHUB_TOKEN:?manual publisher context missing}"
             fi
             if [ "$SCHEDULED_PUBLICATION" = true ]; then
-              timeout 1000s python3 -B src/refresh_local_sources.py --publish
+              timeout 900s python3 -B src/refresh_local_sources.py --publish
             fi
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
@@ -129,39 +126,6 @@ jobs:
             timeout 210s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
-  tainan-stage-collect:
-    docker:
-      - image: cimg/python:3.12
-    resource_class: small
-    steps:
-      - checkout
-      - run:
-          name: Collect sanitized failure-stage receipt once
-          command: |
-            set -eu
-            test -z "${RADAR_GITHUB_TOKEN:-}"
-            test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
-            test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
-            timeout 400s python3 -B src/diagnose_tainan_stages.py
-          no_output_timeout: 7m
-      - persist_to_workspace:
-          root: /tmp/radar-diagnosis
-          paths:
-            - receipt.json
-  tainan-stage-bit:
-    parameters:
-      bit:
-        type: integer
-    docker:
-      - image: cimg/python:3.12
-    resource_class: small
-    steps:
-      - attach_workspace:
-          at: /tmp/radar-diagnosis
-      - run:
-          name: Encode receipt bit in GitHub status (success = 1; failure = 0)
-          command: |
-            python3 -c 'import json,sys; v=json.load(open("/tmp/radar-diagnosis/receipt.json"))["code"]; assert isinstance(v,int) and 0<=v<=8; sys.exit(0 if (v // (2 ** << parameters.bit >>)) % 2 else 1)'
 
 workflows:
   verify-only:
@@ -188,7 +152,7 @@ workflows:
             branches:
               only:
                 - main
-                - review/manual-publication
+                - /^review\/.+$/
   manual-publish:
     when:
       and:
@@ -269,32 +233,3 @@ workflows:
                 - main
                 - review/scheduled-publication
 
-  tainan-stage-diagnosis:
-    when:
-      and:
-        - equal: [review/scheduled-publication, << pipeline.git.branch >>]
-        - not: << pipeline.parameters.publish_candidate >>
-        - not:
-            equal: [schedule, << pipeline.trigger.type >>]
-    jobs:
-      - tainan-stage-collect
-      - tainan-stage-bit:
-          name: tainan-code-bit-0
-          bit: 0
-          requires:
-            - tainan-stage-collect
-      - tainan-stage-bit:
-          name: tainan-code-bit-1
-          bit: 1
-          requires:
-            - tainan-stage-collect
-      - tainan-stage-bit:
-          name: tainan-code-bit-2
-          bit: 2
-          requires:
-            - tainan-stage-collect
-      - tainan-stage-bit:
-          name: tainan-code-bit-3
-          bit: 3
-          requires:
-            - tainan-stage-collect

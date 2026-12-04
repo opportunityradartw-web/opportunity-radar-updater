@@ -11,7 +11,7 @@ from urllib.request import urlopen
 import unicodedata
 
 from source_registry import SOURCES
-from tainan_notices import TAIPEI, snapshot_lock
+from snapshot_lock import TAIPEI, snapshot_lock
 
 SOURCE = SOURCES["taichung-social"].url
 MONTHS = tuple(f"{name}月" for name in ("一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"))

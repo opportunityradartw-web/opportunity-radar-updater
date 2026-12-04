@@ -1,4 +1,4 @@
-"""Six independent public projections; use existing GitHub data branch and runner."""
+"""Five independent public projections; use existing GitHub data branch and runner."""
 import argparse
 import hashlib
 import json
@@ -14,9 +14,8 @@ from urllib.request import Request, build_opener
 from publish_github_snapshot import API, RAW, BRANCH, MAX_BYTES, ORIGIN, GitHub, NoRedirect, publication_token, read_public
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ("tainan", "taichung-plan", "taichung-land", "fnp-lease", "taisugar-landscape", "twport-hq")
+NAMES = ("taichung-plan", "taichung-land", "fnp-lease", "taisugar-landscape", "twport-hq")
 SEED_SHA = {
-    "tainan": "3a805c18371a4a9ac1e3e03f6a7130e70cdf8f098547fc04189584477118801b",
     "taichung-plan": "7cb718ae174df89c8076b40ca2fda7f4aa361419831213023640ed0434eddd39",
     "taichung-land": "18be2333ba3eaad811dcbe70d6146a2cb9251b775a46d4dc9e56f1a75b18bfc4",
     "fnp-lease": "705abb5af88de432ece5e53fa31f567e9bcb728cddb1b11d2d6fd68a1ee2b2bd",
@@ -63,10 +62,9 @@ def refresh_one(name, head, directory):
         target.write_bytes(previous)
         prior = directory / "previous.json"
         prior.write_bytes(previous)
-        script = ("refresh_tainan_public.py" if name == "tainan" else
-                  "refresh_taichung_public.py" if name == "taichung-plan" else "source_ingestion.py")
+        script = "refresh_taichung_public.py" if name == "taichung-plan" else "source_ingestion.py"
         args = [sys.executable, "-B", str(ROOT / "src" / script)]
-        args += ["--output", str(target)] if name in ("tainan", "taichung-plan") else [name, "--output", str(directory)]
+        args += ["--output", str(target)] if name == "taichung-plan" else [name, "--output", str(directory)]
         run = subprocess.run(args, env=clean_env(), capture_output=True, timeout=150)
         if run.returncode != 0:
             raise ValueError("SOURCE_REFRESH_REJECTED")
