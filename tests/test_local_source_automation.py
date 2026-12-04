@@ -27,3 +27,12 @@ class LocalSources(TestCase):
         with patch.dict(local.os.environ,{"RADAR_GITHUB_TOKEN":"fake"}),patch("sys.argv",["verify"]):
             with self.assertRaisesRegex(ValueError,"VERIFY_MUST_BE_CREDENTIAL_FREE"):
                 local.main()
+
+    def test_tainan_category_staging_does_not_need_local_html(self):
+        import tainan_notices as notices
+        with TemporaryDirectory() as tmp:
+            target=Path(tmp)/"engineering.json"
+            with patch.object(notices,"read_snapshot",side_effect=[None,{"report":{},"notices":[]}]):
+                from datetime import datetime, timezone
+                notices.publish_snapshot(target,{},[],datetime.now(timezone.utc))
+            self.assertTrue(target.is_file())

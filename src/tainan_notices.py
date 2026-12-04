@@ -295,8 +295,8 @@ def publish_snapshot(path, report, notices, started, *, category='engineering'):
             checked = read_snapshot(temp, category=category)
             if checked is None:
                 raise OSError('Candidate snapshot rejected by local reader')
-            # Exercise the actual public projection before replacing last success.
-            render(checked['report'], checked['notices'])
+            # Intermediate category file only; refresh_tainan_public validates
+            # the complete public projection with the actual browser reader.
             os.replace(temp, path)
         finally:
             if temp is not None:
