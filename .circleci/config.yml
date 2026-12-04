@@ -7,6 +7,9 @@ parameters:
   scheduled_publish_id:
     type: string
     default: ""
+  count_review_receipt:
+    type: string
+    default: ""
 
 jobs:
   verify-only:
@@ -29,6 +32,10 @@ jobs:
             timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json"
           no_output_timeout: 4m
   publish-candidate:
+    parameters:
+      count_review_receipt:
+        type: string
+        default: ""
     docker:
       - image: cimg/python:3.12
     resource_class: small
@@ -41,12 +48,13 @@ jobs:
           name: Verify all sources and publish GitHub data snapshot
           environment:
             RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
+            COUNT_REVIEW_RECEIPT: << parameters.count_review_receipt >>
           command: |
             set -eu
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
-            timeout 150s python3 -B src/publish_github_snapshot.py "$work/notices.json"
+            timeout 150s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
 workflows:
@@ -67,6 +75,7 @@ workflows:
                   - not:
                       equal: ["", << pipeline.parameters.scheduled_publish_id >>]
                   - equal: [<< pipeline.parameters.scheduled_publish_id >>, << pipeline.schedule.id >>]
+                  - equal: ["", << pipeline.parameters.count_review_receipt >>]
     jobs:
       - verify-only:
           filters:
@@ -89,6 +98,7 @@ workflows:
       - publish-candidate:
           serial-group: opportunity-radar-updater/data-publication
           context: radar-snapshot-publisher
+          count_review_receipt: << pipeline.parameters.count_review_receipt >>
           requires:
             - approve-publication
           filters:

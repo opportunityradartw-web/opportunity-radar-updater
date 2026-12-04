@@ -199,6 +199,7 @@ def publish(client, payload, reader=read_public, sleep=time.sleep):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
+    parser.add_argument("--count-review-receipt", default="")
     args = parser.parse_args()
     if os.environ.get("CIRCLE_BRANCH") != "main" or os.environ.get("CIRCLE_PROJECT_REPONAME") != "opportunity-radar-updater" or os.environ.get("CIRCLE_PROJECT_USERNAME") != "opportunityradartw-web":
         raise ValueError("unexpected publishing project or branch")
@@ -208,7 +209,8 @@ def main():
     try:
         policy = parse_policy(os.environ.get("RADAR_COUNT_POLICY"))
         publish_guarded(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload,
-                        policy=policy, reader=read_public, sleep=time.sleep)
+                        policy=policy, reader=read_public, sleep=time.sleep,
+                        approval=args.count_review_receipt)
     except GuardRejected as exc:
         print("GUARD_REJECTED " + str(exc), file=sys.stderr)
         return 1

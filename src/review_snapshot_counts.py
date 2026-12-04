@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 from urllib.request import Request, build_opener
 
-from publication_guard import count_review
+from publication_guard import count_review, review_receipt
 from publish_github_snapshot import BRANCH, DATASETS, FILE, MAX_BYTES, RAW, NoRedirect, validate
 
 
@@ -58,6 +58,7 @@ def compare(candidate, previous):
             "diagnostic_only": True, "time_order_valid": time_order_valid,
             "previous_snapshot_sha256": hashlib.sha256(previous).hexdigest(),
             "candidate_snapshot_sha256": hashlib.sha256(candidate).hexdigest(),
+            **review_receipt(candidate, previous),
             "sources": review}
 
 

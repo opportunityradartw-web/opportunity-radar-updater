@@ -19,8 +19,28 @@ must pass the existing fresh snapshot validator. Do not upload source rows
 or raw files to build artifacts. Retain aggregate log receipts across successive
 existing scheduled runs; compare normal changes and investigate conflicts before
 approving per-source limits. No threshold is inferred from a single observation.
-The publication policy and scheduling parameters, credentials, production branch
-and public data are not changed by this diagnostic.
+## One-time manual count review
+
+Keep the scheduled workflow on the zero-drop policy. When a per-source drop
+persists, check the raw, duplicate and quarantine counts, exact-row deltas,
+source hashes and observation times. If the observed change is acceptable,
+record the decision and the verify-only job link in the review record.
+
+Trigger the existing manual publication workflow on main with
+`publish_candidate: true` and the exact `count_review_receipt` from that
+diagnostic. The existing CircleCI approval job and manual publisher context
+still apply. The receipt includes the full baseline bytes' SHA-256 and a
+canonical candidate digest of schema, all three XML hashes and all projected
+rows. Fetch timestamps are excluded from the digest because the approved job
+fetches all feeds again and independently enforces freshness and time order.
+The diagnostic logs the full original candidate hash separately for audit.
+
+A changed baseline, changed source bytes or changed rows requires fresh review.
+A valid receipt can authorize only a candidate that currently fails the count
+policy. A successful write replaces the approved baseline, preventing reuse.
+The scheduled workflow cannot consume this receipt. Normal candidates publish
+through the existing path with an empty receipt. After a write or readback
+failure, check the remote branch and immutable commit before any further write.
 
 Tests: python -B -m unittest discover -s tests with PYTHONPATH=src.
 Candidate changes require complete regression and real verify-only log review.

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import publish_github_snapshot as publisher
-from publication_guard import blob_sha
+from publication_guard import blob_sha, review_receipt
 
 
 def snapshot(counts, age=0):
@@ -35,13 +35,14 @@ class GuardedEntryTests(unittest.TestCase):
                     "RADAR_COUNT_POLICY": json.dumps(dict.fromkeys(publisher.DATASETS, 20))}
         self.candidate = snapshot(self.counts)
 
-    def invoke(self, *, candidate=None, env=None):
+    def invoke(self, *, candidate=None, env=None, approval=""):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "candidate.json"
             path.write_bytes(self.candidate if candidate is None else candidate)
             out, err = StringIO(), StringIO()
             with patch.dict(os.environ, self.env if env is None else env, clear=True), \
-                 patch.object(sys, "argv", ["publish_github_snapshot.py", str(path)]), \
+                 patch.object(sys, "argv", ["publish_github_snapshot.py", str(path),
+                                            "--count-review-receipt=" + approval]), \
                  patch.object(publisher, "GitHub", return_value=self.client) as factory, \
                  patch.object(publisher, "read_public") as reader, \
                  patch.object(publisher.time, "sleep"), redirect_stdout(out), redirect_stderr(err):
@@ -86,6 +87,44 @@ class GuardedEntryTests(unittest.TestCase):
         code, _, err, _, _ = self.invoke()
         self.assertEqual(code, 1)
         self.assertIn("BASELINE_MISSING", err)
+        self.client.put.assert_not_called()
+
+    def test_reviewed_drop_allows_fresh_refetch_with_identical_content(self):
+        counts = {**self.counts, "6574": 7}
+        approval = review_receipt(snapshot(counts, 1), self.old)["count_review_receipt"]
+        candidate = snapshot(counts)
+        code, out, _, _, reader = self.invoke(candidate=candidate, approval=approval)
+        self.assertEqual(code, 0)
+        self.assertIn("COUNT_REVIEW_APPROVED", out)
+        self.client.put.assert_called_once_with(candidate, blob_sha(self.old))
+        self.assertEqual([c.args[0] for c in reader.call_args_list], ["a" * 40, "data"])
+
+    def test_review_rejects_changed_baseline_rows_or_source_hash(self):
+        counts = {**self.counts, "6574": 7}
+        candidate = snapshot(counts)
+        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        other = snapshot(self.counts, 1)
+        for baseline, payload in (
+            (other, candidate),
+            (self.old, candidate.replace(b'"title": "synthetic"', b'"title": "changed"', 1)),
+            (self.old, candidate.replace(b"a" * 64, b"b" * 64, 1)),
+            (self.old, self.candidate),
+        ):
+            with self.subTest(baseline_changed=baseline != self.old, payload=payload == candidate):
+                self.client.existing.return_value = (blob_sha(baseline), baseline)
+                code, _, err, _, _ = self.invoke(candidate=payload, approval=approval)
+                self.assertEqual(code, 1)
+                self.assertIn("COUNT_REVIEW_RECEIPT_MISMATCH", err)
+        self.client.put.assert_not_called()
+
+    def test_review_cannot_override_freshness_or_source_time_order(self):
+        counts = {**self.counts, "6574": 7}
+        for age in (3, 16):
+            candidate = snapshot(counts, age)
+            approval = review_receipt(candidate, self.old)["count_review_receipt"]
+            code, _, err, _, _ = self.invoke(candidate=candidate, approval=approval)
+            self.assertEqual(code, 1)
+            self.assertIn("PUBLISH_OR_READBACK_FAILED ValueError", err)
         self.client.put.assert_not_called()
 
     def test_wrong_blob_does_not_write(self):
