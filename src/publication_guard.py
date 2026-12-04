@@ -51,6 +51,13 @@ def blob_sha(payload):
     return hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\0" + payload).hexdigest()
 
 
+def rows_by_source(snapshot):
+    rows = {dataset: Counter() for dataset in DATASETS}
+    for row in snapshot["rows"]:
+        rows[row["dataset"]][tuple(row[field] for field in ("agency", "caseId", "title", "period"))] += 1
+    return rows
+
+
 def review_receipt(candidate, baseline):
     snapshot = json.loads(candidate)
     # A fresh refetch may change timestamps. Bind all source bytes and projected rows.
@@ -92,6 +99,12 @@ class _RoutineClient:
         print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
                          sort_keys=True), flush=True)
         needs_review = any(item["review_required"] for item in review.values())
+        candidate, baseline = json.loads(self._candidate), json.loads(old)
+        candidate_rows, baseline_rows = rows_by_source(candidate), rows_by_source(baseline)
+        for dataset in sorted(DATASETS):
+            same_hash = candidate["observations"][dataset]["sha256"] == baseline["observations"][dataset]["sha256"]
+            if same_hash and candidate_rows[dataset] != baseline_rows[dataset]:
+                raise GuardRejected("SAME_HASH_PROJECTION_CHANGED")
         if self._approval and (not needs_review or self._approval != receipt["count_review_receipt"]):
             raise GuardRejected("COUNT_REVIEW_RECEIPT_MISMATCH")
         if needs_review and not self._approval:

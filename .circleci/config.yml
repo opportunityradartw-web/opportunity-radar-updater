@@ -4,9 +4,6 @@ parameters:
   publish_candidate:
     type: boolean
     default: false
-  scheduled_publish_id:
-    type: string
-    default: ""
   count_review_receipt:
     type: string
     default: ""
@@ -61,21 +58,8 @@ workflows:
   verify-only:
     when:
       or:
-        - and:
-            - not: << pipeline.parameters.publish_candidate >>
-            - not:
-                equal: [schedule, << pipeline.trigger.type >>]
-        - and:
-            - equal: [schedule, << pipeline.trigger.type >>]
-            - not: &scheduled-publication-enabled
-                and:
-                  - not: << pipeline.parameters.publish_candidate >>
-                  - equal: [main, << pipeline.git.branch >>]
-                  - equal: [radar-tw-twice-daily, << pipeline.schedule.name >>]
-                  - not:
-                      equal: ["", << pipeline.parameters.scheduled_publish_id >>]
-                  - equal: [<< pipeline.parameters.scheduled_publish_id >>, << pipeline.schedule.id >>]
-                  - equal: ["", << pipeline.parameters.count_review_receipt >>]
+        - not: << pipeline.parameters.publish_candidate >>
+        - equal: [schedule, << pipeline.trigger.type >>]
     jobs:
       - verify-only:
           filters:
@@ -104,13 +88,3 @@ workflows:
           filters:
             branches:
               only: main
-
-  scheduled-publish:
-    when:
-      and:
-        - equal: [schedule, << pipeline.trigger.type >>]
-        - *scheduled-publication-enabled
-    jobs:
-      - publish-candidate:
-          serial-group: opportunity-radar-updater/data-publication
-          context: radar-snapshot-scheduled-publisher

@@ -18,7 +18,7 @@ def snapshot(counts, age=0):
     now = datetime.now(timezone.utc) - timedelta(minutes=age)
     observed = now.astimezone(publisher.TAIPEI).strftime("%Y-%m-%d %H:%M:%S")
     return json.dumps({"schema": 1, "generatedAt": now.isoformat(),
-                       "observations": {k: {"observedAt": observed, "sha256": "a" * 64} for k in publisher.DATASETS},
+                       "observations": {k: {"observedAt": observed, "sha256": f"{counts[k]:064x}"} for k in publisher.DATASETS},
                        "rows": [{"dataset": k, "title": "synthetic", "agency": "synthetic", "caseId": str(i), "period": "synthetic"}
                                 for k in sorted(publisher.DATASETS) for i in range(counts[k])]}).encode()
 
@@ -107,7 +107,7 @@ class GuardedEntryTests(unittest.TestCase):
         for baseline, payload in (
             (other, candidate),
             (self.old, candidate.replace(b'"title": "synthetic"', b'"title": "changed"', 1)),
-            (self.old, candidate.replace(b"a" * 64, b"b" * 64, 1)),
+            (self.old, candidate.replace(f"{counts['6574']:064x}".encode(), b"b" * 64, 1)),
             (self.old, self.candidate),
         ):
             with self.subTest(baseline_changed=baseline != self.old, payload=payload == candidate):
@@ -126,6 +126,29 @@ class GuardedEntryTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("PUBLISH_OR_READBACK_FAILED ValueError", err)
         self.client.put.assert_not_called()
+
+    def test_same_hash_projection_change_rejects_even_reviewed_drop(self):
+        counts = {**self.counts, "6574": 7}
+        candidate = snapshot(counts).replace(
+            f"{counts['6574']:064x}".encode(), f"{self.counts['6574']:064x}".encode()
+        )
+        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        for supplied in ("", approval):
+            code, _, err, _, _ = self.invoke(candidate=candidate, approval=supplied)
+            self.assertEqual(code, 1)
+            self.assertIn("SAME_HASH_PROJECTION_CHANGED", err)
+        self.client.put.assert_not_called()
+
+    def test_receipt_replay_against_published_candidate_does_not_write_again(self):
+        counts = {**self.counts, "6574": 7}
+        candidate = snapshot(counts)
+        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        self.assertEqual(self.invoke(candidate=candidate, approval=approval)[0], 0)
+        self.client.existing.return_value = (blob_sha(candidate), candidate)
+        code, _, err, _, _ = self.invoke(candidate=snapshot(counts), approval=approval)
+        self.assertEqual(code, 1)
+        self.assertIn("COUNT_REVIEW_RECEIPT_MISMATCH", err)
+        self.client.put.assert_called_once()
 
     def test_wrong_blob_does_not_write(self):
         self.client.existing.return_value = ("b" * 40, self.old)

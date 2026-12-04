@@ -3,14 +3,13 @@
 No credentials, writes, row values, or automatic policy changes.
 """
 import argparse
-from collections import Counter
 import hashlib
 import json
 from pathlib import Path
 import sys
 from urllib.request import Request, build_opener
 
-from publication_guard import count_review, review_receipt
+from publication_guard import count_review, review_receipt, rows_by_source
 from publish_github_snapshot import BRANCH, DATASETS, FILE, MAX_BYTES, RAW, NoRedirect, validate
 
 
@@ -34,11 +33,9 @@ def compare(candidate, previous):
     old_times = validate(previous)
     new, old = json.loads(candidate), json.loads(previous)
     review = count_review(candidate, previous, policy=dict.fromkeys(DATASETS, 0))
+    old_rows, new_rows = rows_by_source(old), rows_by_source(new)
     for dataset in sorted(DATASETS):
-        def rows(obj):
-            return Counter(tuple(row[field] for field in ("agency", "caseId", "title", "period"))
-                           for row in obj["rows"] if row["dataset"] == dataset)
-        before, after = rows(old), rows(new)
+        before, after = old_rows[dataset], new_rows[dataset]
         removed, added = sum((before - after).values()), sum((after - before).values())
         same_hash = old["observations"][dataset]["sha256"] == new["observations"][dataset]["sha256"]
         review[dataset].update({

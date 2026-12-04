@@ -21,7 +21,7 @@ existing scheduled runs; compare normal changes and investigate conflicts before
 approving per-source limits. No threshold is inferred from a single observation.
 ## One-time manual count review
 
-Keep the scheduled workflow on the zero-drop policy. When a per-source drop
+Existing schedules run verification only. Keep the zero-drop policy. When a per-source drop
 persists, check the raw, duplicate and quarantine counts, exact-row deltas,
 source hashes and observation times. If the observed change is acceptable,
 record the decision and the verify-only job link in the review record.
@@ -38,7 +38,13 @@ The diagnostic logs the full original candidate hash separately for audit.
 A changed baseline, changed source bytes or changed rows requires fresh review.
 A valid receipt can authorize only a candidate that currently fails the count
 policy. A successful write replaces the approved baseline, preventing reuse.
-The scheduled workflow cannot consume this receipt. Normal candidates publish
+The receipt is a public content fingerprint. The CircleCI approval job and
+restricted manual Context are the authorization boundary. Verify the allowed
+approvers, project and main-only restriction before using the job. Scheduled
+pipelines run verification only, even if given manual publication parameters.
+Matching source hashes with changed projected rows are rejected, including
+when a receipt is supplied. After restoring exact old bytes, cancel prior
+pending approval workflows before considering a fresh manual trigger. Normal candidates publish
 through the existing path with an empty receipt. After a write or readback
 failure, check the remote branch and immutable commit before any further write.
 
