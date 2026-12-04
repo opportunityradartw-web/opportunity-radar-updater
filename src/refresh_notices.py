@@ -10,6 +10,20 @@ from public_notices import NOTICE_SOURCES, load_notice_snapshot
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
+def project_source_rows(dataset, snapshot):
+    rows = []
+    for case in snapshot.cases:
+        if not case['displayable']:
+            continue
+        for event in case['events']:
+            start, end = event.get('period_start'), event.get('period_end')
+            month = event.get('planned_month')
+            period = f'{start} 至 {end}' if start and end else f'預定招標月份 {month}' if month else ''
+            rows.append(dict(dataset=dataset, title=event['title'], agency=event['agency'],
+                             caseId=event['case_id'], period=period))
+    return rows
+
+
 def build_snapshot(snapshots):
     rows, observations = [], {}
     for dataset, snapshot in snapshots:
@@ -17,15 +31,7 @@ def build_snapshot(snapshots):
             'observedAt': snapshot.source['observed_at_display'],
             'sha256': snapshot.source['sha256'],
         }
-        for case in snapshot.cases:
-            if not case['displayable']:
-                continue
-            for event in case['events']:
-                start, end = event.get('period_start'), event.get('period_end')
-                month = event.get('planned_month')
-                period = f'{start} 至 {end}' if start and end else f'預定招標月份 {month}' if month else ''
-                rows.append(dict(dataset=dataset, title=event['title'], agency=event['agency'],
-                                 caseId=event['case_id'], period=period))
+        rows.extend(project_source_rows(dataset, snapshot))
     if {row['dataset'] for row in rows} != set(observations) or len(observations) != 3:
         raise ValueError('All three sources must contain displayable early notices')
     return dict(schema=1, generatedAt=datetime.now(timezone.utc).isoformat(),
@@ -83,6 +89,30 @@ def download_verified(root, dataset):
     (directory / 'source-probe-report.json').write_text(
         json.dumps(receipt, ensure_ascii=False), encoding='utf-8')
     return load_notice_snapshot(dataset, directory)
+
+
+def confirm_source(candidate, dataset):
+    """A fresh official fetch must reproduce the source bytes and public rows.
+
+    Never authorize a decline when the fresh adapter quarantines any case.
+    Only aggregate decisions leave this function; no raw data is logged.
+    """
+    from collections import Counter
+    obj = json.loads(candidate)
+    with TemporaryDirectory(prefix='or-confirm-source-') as temporary:
+        source = download_verified(Path(temporary), dataset)
+        if (source.source['sha256'] != obj['observations'][dataset]['sha256']
+                or source.summary['quarantined_cases'] != 0
+                or source.summary['conflicting_event_groups'] != 0
+                or any(not case['displayable'] for case in source.cases)):
+            return False
+        rows = project_source_rows(dataset, source)
+        if len(rows) != source.summary['event_count']:
+            return False
+        def key(row):
+            return tuple(row[field] for field in ('agency', 'caseId', 'title', 'period'))
+        return Counter(map(key, rows)) == Counter(key(row) for row in obj['rows']
+                                                  if row['dataset'] == dataset)
 
 
 def main():

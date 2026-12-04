@@ -114,6 +114,7 @@ def probe_one(source, output_dir, opener=None):
     request = Request(url, headers={
         "Accept": "application/xml,text/xml;q=0.9,*/*;q=0.1",
         "User-Agent": "OpportunityRadar-ReadOnly-SourceProbe/1.0",
+        "Cache-Control": "no-cache",
     }, method="GET")
     response = opener.open(request, timeout=TIMEOUT_SECONDS)
     try:
@@ -147,6 +148,8 @@ def probe_one(source, output_dir, opener=None):
 
     if len(payload) > MAX_BYTES:
         raise ProbeError("response exceeds size limit")
+    if content_length and len(payload) != declared_length:
+        raise ProbeError("response length mismatch")
     structure = inspect_xml(payload)
     digest = hashlib.sha256(payload).hexdigest()
     output_dir.mkdir(parents=True, exist_ok=True)

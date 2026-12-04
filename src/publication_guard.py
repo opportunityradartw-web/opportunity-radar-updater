@@ -1,4 +1,4 @@
-"""Fail-closed routine publication policy; thresholds require explicit approval."""
+"""Fail-closed publication; a narrow independently confirmed drop can be automatic."""
 from collections import Counter
 import hashlib
 import json
@@ -58,6 +58,36 @@ def rows_by_source(snapshot):
     return rows
 
 
+def auto_confirm_count_drop(candidate, baseline, review, confirm):
+    """Confirm only the observed one-row loss pattern, not a statistical tolerance.
+
+    One source, one exact removed row, no replacement, baseline at least 100.
+    All other declines, mismatches and failed fetches stay fail-closed.
+    """
+    if confirm is None:
+        return None
+    dropped = [k for k in sorted(DATASETS) if review[k]["candidate"] < review[k]["previous"]]
+    if len(dropped) != 1:
+        return None
+    dataset = dropped[0]
+    item = review[dataset]
+    if (not item["review_required"] or item["previous"] < 100
+            or item["previous"] - item["candidate"] != 1):
+        return None
+    new, old = json.loads(candidate), json.loads(baseline)
+    new_rows, old_rows = rows_by_source(new)[dataset], rows_by_source(old)[dataset]
+    if (sum((old_rows - new_rows).values()) != 1 or new_rows - old_rows
+            or new["observations"][dataset]["sha256"] == old["observations"][dataset]["sha256"]):
+        return None
+    try:
+        if confirm(candidate, dataset) is True:
+            return dataset
+    except Exception:
+        # Do not leak source data or exception details, and never authorize on error.
+        return None
+    return None
+
+
 def review_receipt(candidate, baseline, baseline_commit):
     snapshot = json.loads(candidate)
     # A fresh refetch may change timestamps. Bind all source bytes and projected rows.
@@ -80,11 +110,12 @@ def review_receipt(candidate, baseline, baseline_commit):
 
 
 class _RoutineClient:
-    def __init__(self, client, candidate, policy, approval):
+    def __init__(self, client, candidate, policy, approval, confirm):
         self._client = client
         self._candidate = candidate
         self._policy = policy
         self._approval = approval
+        self._confirm = confirm
         self._sha = None
         self._attempted = False
 
@@ -105,15 +136,23 @@ class _RoutineClient:
         if type(baseline_commit) is not str or not re.fullmatch(r"[0-9a-f]{40}", baseline_commit):
             raise GuardRejected("BASELINE_COMMIT_INVALID")
         receipt = review_receipt(self._candidate, old, baseline_commit)
-        print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
-                         sort_keys=True), flush=True)
-        needs_review = any(item["review_required"] for item in review.values())
         candidate, baseline = json.loads(self._candidate), json.loads(old)
         candidate_rows, baseline_rows = rows_by_source(candidate), rows_by_source(baseline)
         for dataset in sorted(DATASETS):
             same_hash = candidate["observations"][dataset]["sha256"] == baseline["observations"][dataset]["sha256"]
             if same_hash and candidate_rows[dataset] != baseline_rows[dataset]:
                 raise GuardRejected("SAME_HASH_PROJECTION_CHANGED")
+        # Reject stale input before doing any extra network work.
+        from publish_github_snapshot import require_newer
+        require_newer(validate(self._candidate, fresh=True), validate(old))
+        confirmed = None if self._approval else auto_confirm_count_drop(
+            self._candidate, old, review, self._confirm)
+        if confirmed is not None:
+            review[confirmed]["review_required"] = False
+            review[confirmed]["automatic_confirmation"] = True
+        print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
+                         sort_keys=True), flush=True)
+        needs_review = any(item["review_required"] for item in review.values())
         if self._approval and (not needs_review or self._approval != receipt["count_review_receipt"]):
             raise GuardRejected("COUNT_REVIEW_RECEIPT_MISMATCH")
         if needs_review and not self._approval:
@@ -131,7 +170,7 @@ class _RoutineClient:
         return self._client.put(payload, sha)
 
 
-def publish_guarded(client, payload, *, policy, reader, sleep, approval=""):
+def publish_guarded(client, payload, *, policy, reader, sleep, approval="", confirm=None):
     """Require existing verified baseline and explicit per-source review policy.
 
     Delegate time monotonicity, conditional write and readback to baseline publisher.
@@ -139,4 +178,4 @@ def publish_guarded(client, payload, *, policy, reader, sleep, approval=""):
     """
     limits = checked_policy(policy)
     source_counts(payload, fresh=True)
-    return publish(_RoutineClient(client, payload, limits, approval), payload, reader, sleep)
+    return publish(_RoutineClient(client, payload, limits, approval, confirm), payload, reader, sleep)

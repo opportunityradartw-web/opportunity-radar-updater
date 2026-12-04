@@ -74,9 +74,9 @@ jobs:
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
             sha256sum "$work/notices.json"
             if [ "$RADAR_VERIFY_TRIGGER" = schedule ] && [ "$CIRCLE_BRANCH" = main ]; then
-              timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json" --require-healthy
+              timeout 90s python3 -B src/review_snapshot_counts.py "$work/notices.json" --require-healthy
             else
-              timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json"
+              timeout 90s python3 -B src/review_snapshot_counts.py "$work/notices.json"
             fi
           no_output_timeout: 4m
   publish-candidate:
@@ -98,6 +98,7 @@ jobs:
       - run:
           name: Verify all sources and publish GitHub data snapshot
           environment:
+            # Zero unconditional tolerance; scheduled single-row loss has a separate re-fetch gate.
             RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
             COUNT_REVIEW_RECEIPT: << parameters.count_review_receipt >>
             SCHEDULED_PUBLICATION: "<< parameters.scheduled >>"
@@ -115,7 +116,7 @@ jobs:
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
-            timeout 150s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
+            timeout 210s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
 workflows:

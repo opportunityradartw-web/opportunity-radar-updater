@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 from urllib.request import Request, build_opener
 
-from publication_guard import count_review, review_receipt, rows_by_source
+from publication_guard import auto_confirm_count_drop, count_review, review_receipt, rows_by_source
 from publish_github_snapshot import API, BRANCH, DATASETS, FILE, MAX_BYTES, RAW, NoRedirect, validate
 
 
@@ -40,7 +40,7 @@ def read_public_baseline():
         return commit, response.read(MAX_BYTES + 1)
 
 
-def compare(candidate, previous, *, baseline_commit=None):
+def compare(candidate, previous, *, baseline_commit=None, confirm=None):
     new_times = validate(candidate, fresh=True)
     old_times = validate(previous)
     new, old = json.loads(candidate), json.loads(previous)
@@ -66,6 +66,10 @@ def compare(candidate, previous, *, baseline_commit=None):
         reasons.append("TIME_ORDER_INVALID")
     if any(item["same_hash_projection_changed"] for item in review.values()):
         reasons.append("SAME_HASH_PROJECTION_CHANGED")
+    confirmed = None if reasons else auto_confirm_count_drop(candidate, previous, review, confirm)
+    if confirmed is not None:
+        review[confirmed]["review_required"] = False
+        review[confirmed]["automatic_confirmation"] = True
     if any(item["review_required"] for item in review.values()):
         reasons.append("SOURCE_COUNT_DROP")
     needs_review = bool(reasons)
@@ -74,7 +78,8 @@ def compare(candidate, previous, *, baseline_commit=None):
     age = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
     stale = age >= 48 * 3600
     readiness = "BLOCKED" if hard_block else "REVIEW_REQUIRED" if needs_review else "CANDIDATE_VALID"
-    return {"status": "REVIEW_REQUIRED" if needs_review else "NO_COUNT_DROP_OBSERVED",
+    return {"status": "REVIEW_REQUIRED" if needs_review else
+            "COUNT_DROP_CONFIRMED" if confirmed is not None else "NO_COUNT_DROP_OBSERVED",
             "diagnostic_only": True, "time_order_valid": time_order_valid,
             "candidate_readiness": readiness, "reasons": reasons,
             "public_snapshot_age_seconds": age, "public_snapshot_stale": stale,
@@ -98,7 +103,9 @@ def main():
             commit, previous = read_public_baseline()
         else:
             commit, previous = None, read_local(args.baseline)
-        result = compare(read_local(args.candidate), previous, baseline_commit=commit)
+        from refresh_notices import confirm_source
+        result = compare(read_local(args.candidate), previous, baseline_commit=commit,
+                         confirm=confirm_source if args.baseline is None else None)
     except Exception as exc:
         print(json.dumps({"status": "COUNT_DIAGNOSTIC_UNAVAILABLE",
                           "error_type": type(exc).__name__}), file=sys.stderr)

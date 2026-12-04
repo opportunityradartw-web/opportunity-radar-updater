@@ -1,0 +1,9 @@
+# Provisional scheduled count-loss confirmation (candidate only)
+
+The 2026-12-04 recorded observation was 577→576 (6574), 187→188 (7260), 654→654 (7261), with one exact removed row and no added row in 6574. This is evidence of a pattern, not evidence that the disappearance was legitimate.
+
+The scheduled publisher may automatically accept one exact removed row, without additions in that source, from exactly one shrinking source with at least 100 baseline rows. The 100-row minimum is a conservative engineering bound (at most 1% loss per accepted update), not a statistical or official source threshold. This is not a general allowance for all reductions. A separate official fetch must reproduce the source SHA-256 and projected rows, with no held cases or conflicts and consistent projection count. Same-hash projection changes, invalid timestamps, missing sources, larger or multiple-source declines remain blocked. An inconsistent or failed re-fetch leaves the public snapshot unchanged. No mutation is retried. A later scheduled run can recover without an approval if the candidate is healthy. The existing manual exception receipt remains available but is not accepted by the scheduled publisher.
+
+The probe uses no-cache and validates declared response length when present. Repeated identical official responses do not prove upstream completeness; repeated upstream partial files and cumulative slow shrink remain residual risks. Reassess after actual scheduled evidence, without inventing a long-term statistical threshold or adding a new service.
+
+The existing candidate CI uses the same confirmation check in anonymous remote-baseline diagnostics, and local diagnostics without explicit confirmation stay offline. Candidate CI success is not production write or permission acceptance. Do not merge, change schedule/context or add credentials without separate approval.

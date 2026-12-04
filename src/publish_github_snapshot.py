@@ -264,9 +264,11 @@ def main():
     try:
         policy = parse_policy(os.environ.get("RADAR_COUNT_POLICY"))
         token = publication_token(os.environ, args.count_review_receipt)
+        from refresh_notices import confirm_source
         publish_guarded(GitHub(token), payload,
                         policy=policy, reader=read_public, sleep=time.sleep,
-                        approval=args.count_review_receipt)
+                        approval=args.count_review_receipt,
+                        confirm=confirm_source if os.environ.get("SCHEDULED_PUBLICATION") == "true" else None)
     except GuardRejected as exc:
         print("GUARD_REJECTED " + str(exc), file=sys.stderr)
         return 1
