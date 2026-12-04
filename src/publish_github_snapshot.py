@@ -40,10 +40,14 @@ def unique_object(pairs):
 def validate(payload, *, fresh=False):
     if not 0 < len(payload) <= MAX_BYTES:
         raise ValueError("snapshot size outside bounds")
-    obj = json.loads(payload, object_pairs_hook=unique_object)
+    obj = json.loads(payload.decode("utf-8-sig"), object_pairs_hook=unique_object)
     if type(obj) is not dict or set(obj) != {"schema", "generatedAt", "observations", "rows"} or type(obj["schema"]) is not int or obj["schema"] != 1:
         raise ValueError("unexpected snapshot schema")
-    generated = datetime.fromisoformat(obj["generatedAt"])
+    raw_generated = obj["generatedAt"]
+    if (type(raw_generated) is not str or not re.fullmatch(
+            r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", raw_generated)):
+        raise ValueError("invalid generation timestamp format")
+    generated = datetime.fromisoformat(raw_generated)
     now = datetime.now(timezone.utc)
     if generated.tzinfo is None or generated > now + timedelta(minutes=2):
         raise ValueError("invalid generation timestamp")
@@ -56,7 +60,11 @@ def validate(payload, *, fresh=False):
     for dataset, entry in obs.items():
         if type(entry) is not dict or set(entry) != {"observedAt", "sha256"} or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
             raise ValueError("invalid source receipt")
-        observed = datetime.strptime(entry["observedAt"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TAIPEI)
+        raw_observed = entry["observedAt"]
+        if (type(raw_observed) is not str or not re.fullmatch(
+                r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", raw_observed)):
+            raise ValueError("invalid observation timestamp format")
+        observed = datetime.strptime(raw_observed, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TAIPEI)
         if observed > generated + timedelta(seconds=1) or (fresh and generated - observed > timedelta(minutes=15)):
             raise ValueError("invalid observation timestamp")
         times[dataset] = observed
@@ -68,7 +76,7 @@ def validate(payload, *, fresh=False):
         if type(row) is not dict or set(row) != {"dataset", "title", "agency", "caseId", "period"} or row["dataset"] not in DATASETS:
             raise ValueError("unexpected row schema")
         for value in row.values():
-            if type(value) is not str or not value or len(value.encode("utf-16-le")) // 2 > 2000 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+            if type(value) is not str or not value.strip("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff") or len(value.encode("utf-16-le")) // 2 > 2000 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
                 raise ValueError("invalid display value")
         found.add(row["dataset"])
     if found != DATASETS:
@@ -132,10 +140,12 @@ class GitHub:
 
     def existing(self):
         # Verify branch access first. A missing file is allowed only for initial publication.
-        self.api("/branches/" + BRANCH)
+        self.baseline_commit = self.api("/branches/" + BRANCH)["commit"]["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", self.baseline_commit):
+            raise ValueError("invalid baseline commit")
         print("GITHUB_BRANCH_READ_OK", flush=True)
         try:
-            current = self.api("/contents/" + FILE + "?ref=" + BRANCH)
+            current = self.api("/contents/" + FILE + "?ref=" + self.baseline_commit)
         except HTTPError as exc:
             if exc.code == 404:
                 print("GITHUB_SNAPSHOT_NOT_CREATED_YET", flush=True)
@@ -144,17 +154,47 @@ class GitHub:
         if current.get("type") != "file" or current.get("encoding") != "base64":
             raise ValueError("existing snapshot unavailable")
         previous = base64.b64decode(current["content"].replace("\n", ""), validate=True)
-        return current["sha"], previous
+        self._baseline_blob = current["sha"]
+        return self._baseline_blob, previous
 
     def put(self, payload, sha):
-        body = {"message": "Publish verified procurement snapshot [skip ci]", "branch": BRANCH,
-                "content": base64.b64encode(payload).decode("ascii")}
-        if sha is not None:
-            body["sha"] = sha  # GitHub rejects an outdated blob SHA; never force write.
-        result = self.api("/contents/" + FILE, method="PUT", data=body)
-        commit = result["commit"]["sha"]
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("invalid commit receipt")
+        # A file blob alone cannot distinguish a rollback to identical bytes.
+        # GitHub performs the expectedHeadOid check atomically with the commit.
+        baseline = getattr(self, "baseline_commit", None)
+        if (getattr(self, "_write_attempted", False) or type(baseline) is not str
+                or not re.fullmatch(r"[0-9a-f]{40}", baseline)
+                or type(sha) is not str or sha != getattr(self, "_baseline_blob", None)):
+            raise ValueError("UNVERIFIED_ATOMIC_WRITE")
+        validate(payload, fresh=True)
+        self._write_attempted = True
+        body = {"query": "mutation RadarPublish($input: CreateCommitOnBranchInput!) { "
+                         "createCommitOnBranch(input: $input) { commit { oid } } }",
+                "variables": {"input": {
+                    "branch": {"repositoryNameWithOwner": REPO, "refName": "refs/heads/" + BRANCH},
+                    "expectedHeadOid": baseline,
+                    "message": {"headline": "Publish verified procurement snapshot [skip ci]"},
+                    "fileChanges": {"additions": [{"path": FILE,
+                                    "contents": base64.b64encode(payload).decode("ascii")}]}}}}
+        request = Request("https://api.github.com/graphql", method="POST",
+                          data=json.dumps(body).encode("utf-8"),
+                          headers={"Authorization": "Bearer " + self.token,
+                                   "Accept": "application/json",
+                                   "Content-Type": "application/json",
+                                   "User-Agent": "OpportunityRadarPublisher/2"})
+        # Never retry a mutation; a network failure can have an unknown outcome.
+        with self.opener.open(request, timeout=25) as response:
+            raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("ATOMIC_RESPONSE_SIZE")
+        result = json.loads(raw)
+        if not isinstance(result, dict) or result.get("errors"):
+            raise ValueError("ATOMIC_COMMIT_REJECTED")
+        try:
+            commit = result["data"]["createCommitOnBranch"]["commit"]["oid"]
+        except (KeyError, TypeError):
+            raise ValueError("INVALID_ATOMIC_COMMIT_RECEIPT") from None
+        if type(commit) is not str or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("INVALID_ATOMIC_COMMIT_RECEIPT")
         return commit
 
 
@@ -196,9 +236,25 @@ def publish(client, payload, reader=read_public, sleep=time.sleep):
     return commit
 
 
+def publication_token(env, approval):
+    """Defence in depth only; CI environment variables are not identity proofs."""
+    if env.get("CIRCLECI") != "true" or env.get("CIRCLE_JOB") != "publish-candidate":
+        raise ValueError("PUBLISH_JOB_REQUIRED")
+    mode = env.get("SCHEDULED_PUBLICATION")
+    trigger = env.get("RADAR_PUBLISH_TRIGGER")
+    manual = env.get("RADAR_GITHUB_TOKEN")
+    scheduled = env.get("RADAR_SCHEDULED_GITHUB_TOKEN")
+    if mode == "false" and trigger == "api" and manual and not scheduled:
+        return manual
+    if mode == "true" and trigger == "schedule" and scheduled and not manual and not approval:
+        return scheduled
+    raise ValueError("PUBLISH_CONTEXT_MISMATCH")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path)
+    parser.add_argument("--count-review-receipt", default="")
     args = parser.parse_args()
     if os.environ.get("CIRCLE_BRANCH") != "main" or os.environ.get("CIRCLE_PROJECT_REPONAME") != "opportunity-radar-updater" or os.environ.get("CIRCLE_PROJECT_USERNAME") != "opportunityradartw-web":
         raise ValueError("unexpected publishing project or branch")
@@ -207,8 +263,10 @@ def main():
     from publication_guard import GuardRejected, parse_policy, publish_guarded
     try:
         policy = parse_policy(os.environ.get("RADAR_COUNT_POLICY"))
-        publish_guarded(GitHub(os.environ.get("RADAR_GITHUB_TOKEN")), payload,
-                        policy=policy, reader=read_public, sleep=time.sleep)
+        token = publication_token(os.environ, args.count_review_receipt)
+        publish_guarded(GitHub(token), payload,
+                        policy=policy, reader=read_public, sleep=time.sleep,
+                        approval=args.count_review_receipt)
     except GuardRejected as exc:
         print("GUARD_REJECTED " + str(exc), file=sys.stderr)
         return 1

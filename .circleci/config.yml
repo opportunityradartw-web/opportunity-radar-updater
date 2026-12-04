@@ -4,6 +4,9 @@ parameters:
   publish_candidate:
     type: boolean
     default: false
+  count_review_receipt:
+    type: string
+    default: ""
 
   canary_probe:
     type: boolean
@@ -26,21 +29,40 @@ jobs:
       - image: cimg/python:3.12
     resource_class: small
     steps:
+      - run:
+          name: Reject publisher credentials in read-only job
+          command: |
+            set -eu
+            if [ -n "${RADAR_GITHUB_TOKEN:-}" ] || [ -n "${RADAR_SCHEDULED_GITHUB_TOKEN:-}" ]; then
+              printf '%s\n' 'PUBLISH_CREDENTIAL_ISOLATION_FAILED' >&2
+              exit 1
+            fi
+            printf '%s\n' 'READ_ONLY_CREDENTIAL_ISOLATION_OK'
       - checkout
       - run:
           name: Run synthetic validation and rollback tests
           command: timeout 60s env PYTHONPATH=src python3 -B -m unittest discover -s tests -v
       - run:
           name: Fetch and verify all three official feeds
+          environment:
+            RADAR_VERIFY_TRIGGER: "<< pipeline.trigger.type >>"
           command: |
             set -eu
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
             sha256sum "$work/notices.json"
-            timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json"
+            if [ "$RADAR_VERIFY_TRIGGER" = schedule ] && [ "$CIRCLE_BRANCH" = main ]; then
+              timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json" --require-healthy
+            else
+              timeout 40s python3 -B src/review_snapshot_counts.py "$work/notices.json"
+            fi
           no_output_timeout: 4m
   publish-candidate:
+    parameters:
+      count_review_receipt:
+        type: string
+        default: ""
     docker:
       - image: cimg/python:3.12
     resource_class: small
@@ -53,18 +75,23 @@ jobs:
           name: Verify all sources and publish GitHub data snapshot
           environment:
             RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
+            COUNT_REVIEW_RECEIPT: << parameters.count_review_receipt >>
+            SCHEDULED_PUBLICATION: "false"
+            RADAR_PUBLISH_TRIGGER: "<< pipeline.trigger.type >>"
           command: |
             set -eu
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
-            timeout 150s python3 -B src/publish_github_snapshot.py "$work/notices.json"
+            timeout 150s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
 workflows:
   verify-only:
     when:
-      not: << pipeline.parameters.publish_candidate >>
+      or:
+        - not: << pipeline.parameters.publish_candidate >>
+        - equal: [schedule, << pipeline.trigger.type >>]
     jobs:
       - verify-only:
           filters:
@@ -73,7 +100,10 @@ workflows:
                 - main
                 - /^review\/.+$/
   manual-publish:
-    when: << pipeline.parameters.publish_candidate >>
+    when:
+      and:
+        - << pipeline.parameters.publish_candidate >>
+        - equal: [api, << pipeline.trigger.type >>]
     jobs:
       - approve-publication:
           type: approval
@@ -83,6 +113,7 @@ workflows:
       - publish-candidate:
           serial-group: opportunity-radar-updater/data-publication
           context: radar-snapshot-publisher
+          count_review_receipt: << pipeline.parameters.count_review_receipt >>
           requires:
             - approve-publication
           filters:
