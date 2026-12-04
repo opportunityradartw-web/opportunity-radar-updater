@@ -47,7 +47,7 @@ jobs:
           command: printf '%s\n' 'RADAR_CANARY_OK'
   verify-only:
     docker:
-      - image: cimg/python:3.12
+      - image: cimg/python:3.12-node
     resource_class: small
     steps:
       - run:
@@ -79,6 +79,10 @@ jobs:
               timeout 90s python3 -B src/review_snapshot_counts.py "$work/notices.json"
             fi
           no_output_timeout: 4m
+      - run:
+          name: Verify six independent local sources (no publication)
+          command: timeout 1000s python3 -B src/refresh_local_sources.py
+          no_output_timeout: 5m
   publish-candidate:
     parameters:
       scheduled:
@@ -88,7 +92,7 @@ jobs:
         type: string
         default: ""
     docker:
-      - image: cimg/python:3.12
+      - image: cimg/python:3.12-node
     resource_class: small
     steps:
       - checkout
@@ -112,6 +116,9 @@ jobs:
             else
               test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
               : "${RADAR_GITHUB_TOKEN:?manual publisher context missing}"
+            fi
+            if [ "$SCHEDULED_PUBLICATION" = true ]; then
+              timeout 1000s python3 -B src/refresh_local_sources.py --publish
             fi
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT

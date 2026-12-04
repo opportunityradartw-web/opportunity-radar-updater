@@ -17,7 +17,7 @@ API = "https://api.github.com/repos/" + REPO
 RAW = "https://raw.githubusercontent.com/" + REPO
 BRANCH = "data"
 FILE = "data/notices.json"
-ORIGIN = "https://opportunity-radar-tw.notablebuckle256.chatgpt.site"
+ORIGIN = "https://opportunity-radar.opportunityradar-tw.workers.dev"
 DATASETS = {"6574", "7260", "7261"}
 MAX_BYTES = 900_000
 TAIPEI = timezone(timedelta(hours=8))
@@ -166,6 +166,17 @@ class GitHub:
                 or type(sha) is not str or sha != getattr(self, "_baseline_blob", None)):
             raise ValueError("UNVERIFIED_ATOMIC_WRITE")
         validate(payload, fresh=True)
+        return self.commit_files({FILE: payload})
+
+    def commit_files(self, files):
+        baseline = getattr(self, "baseline_commit", None)
+        if (getattr(self, "_write_attempted", False) or not isinstance(baseline, str)
+                or not re.fullmatch(r"[0-9a-f]{40}", baseline) or not files):
+            raise ValueError("UNVERIFIED_ATOMIC_WRITE")
+        allowed = {FILE, "data/tainan.json", "data/taichung-plan.json", "data/taichung-land.json",
+                   "data/fnp-lease.json", "data/taisugar-landscape.json", "data/twport-hq.json"}
+        if not set(files) <= allowed or any(type(b) is not bytes or not 0 < len(b) <= MAX_BYTES for b in files.values()):
+            raise ValueError("INVALID_PUBLIC_FILES")
         self._write_attempted = True
         body = {"query": "mutation RadarPublish($input: CreateCommitOnBranchInput!) { "
                          "createCommitOnBranch(input: $input) { commit { oid } } }",
@@ -173,8 +184,8 @@ class GitHub:
                     "branch": {"repositoryNameWithOwner": REPO, "refName": "refs/heads/" + BRANCH},
                     "expectedHeadOid": baseline,
                     "message": {"headline": "Publish verified procurement snapshot [skip ci]"},
-                    "fileChanges": {"additions": [{"path": FILE,
-                                    "contents": base64.b64encode(payload).decode("ascii")}]}}}}
+                    "fileChanges": {"additions": [{"path": path,
+                                    "contents": base64.b64encode(payload).decode("ascii")} for path, payload in sorted(files.items())]}}}}
         request = Request("https://api.github.com/graphql", method="POST",
                           data=json.dumps(body).encode("utf-8"),
                           headers={"Authorization": "Bearer " + self.token,
@@ -198,9 +209,9 @@ class GitHub:
         return commit
 
 
-def read_public(ref, payload):
+def read_public(ref, payload, path=FILE):
     # Deliberately anonymous and no redirects. Origin tests browser cross-origin policy.
-    req = Request(RAW + "/" + ref + "/" + FILE,
+    req = Request(RAW + "/" + ref + "/" + path,
                   headers={"Cache-Control": "no-cache", "Origin": ORIGIN, "Accept": "application/json",
                            "User-Agent": "OpportunityRadarReadback/1"})
     with build_opener(NoRedirect()).open(req, timeout=15) as response:
