@@ -40,10 +40,14 @@ def unique_object(pairs):
 def validate(payload, *, fresh=False):
     if not 0 < len(payload) <= MAX_BYTES:
         raise ValueError("snapshot size outside bounds")
-    obj = json.loads(payload, object_pairs_hook=unique_object)
+    obj = json.loads(payload.decode("utf-8-sig"), object_pairs_hook=unique_object)
     if type(obj) is not dict or set(obj) != {"schema", "generatedAt", "observations", "rows"} or type(obj["schema"]) is not int or obj["schema"] != 1:
         raise ValueError("unexpected snapshot schema")
-    generated = datetime.fromisoformat(obj["generatedAt"])
+    raw_generated = obj["generatedAt"]
+    if (type(raw_generated) is not str or not re.fullmatch(
+            r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", raw_generated)):
+        raise ValueError("invalid generation timestamp format")
+    generated = datetime.fromisoformat(raw_generated)
     now = datetime.now(timezone.utc)
     if generated.tzinfo is None or generated > now + timedelta(minutes=2):
         raise ValueError("invalid generation timestamp")
@@ -56,7 +60,11 @@ def validate(payload, *, fresh=False):
     for dataset, entry in obs.items():
         if type(entry) is not dict or set(entry) != {"observedAt", "sha256"} or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
             raise ValueError("invalid source receipt")
-        observed = datetime.strptime(entry["observedAt"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=TAIPEI)
+        raw_observed = entry["observedAt"]
+        if (type(raw_observed) is not str or not re.fullmatch(
+                r"[1-9][0-9]{3}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}", raw_observed)):
+            raise ValueError("invalid observation timestamp format")
+        observed = datetime.strptime(raw_observed, "%Y-%m-%d %H:%M:%S").replace(tzinfo=TAIPEI)
         if observed > generated + timedelta(seconds=1) or (fresh and generated - observed > timedelta(minutes=15)):
             raise ValueError("invalid observation timestamp")
         times[dataset] = observed
@@ -68,7 +76,7 @@ def validate(payload, *, fresh=False):
         if type(row) is not dict or set(row) != {"dataset", "title", "agency", "caseId", "period"} or row["dataset"] not in DATASETS:
             raise ValueError("unexpected row schema")
         for value in row.values():
-            if type(value) is not str or not value or len(value.encode("utf-16-le")) // 2 > 2000 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
+            if type(value) is not str or not value.strip("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff") or len(value.encode("utf-16-le")) // 2 > 2000 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in value):
                 raise ValueError("invalid display value")
         found.add(row["dataset"])
     if found != DATASETS:
