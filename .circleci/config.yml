@@ -4,6 +4,9 @@ parameters:
   publish_candidate:
     type: boolean
     default: false
+  scheduled_publish_id:
+    type: string
+    default: ""
 
 jobs:
   verify-only:
@@ -48,10 +51,21 @@ jobs:
 workflows:
   verify-only:
     when:
-      and:
-        - not: << pipeline.parameters.publish_candidate >>
-        - not:
-            equal: [schedule, << pipeline.trigger.type >>]
+      or:
+        - and:
+            - not: << pipeline.parameters.publish_candidate >>
+            - not:
+                equal: [schedule, << pipeline.trigger.type >>]
+        - and:
+            - equal: [schedule, << pipeline.trigger.type >>]
+            - not: &scheduled-publication-enabled
+                and:
+                  - not: << pipeline.parameters.publish_candidate >>
+                  - equal: [main, << pipeline.git.branch >>]
+                  - equal: [radar-tw-twice-daily, << pipeline.schedule.name >>]
+                  - not:
+                      equal: ["", << pipeline.parameters.scheduled_publish_id >>]
+                  - equal: [<< pipeline.parameters.scheduled_publish_id >>, << pipeline.schedule.id >>]
     jobs:
       - verify-only:
           filters:
@@ -84,7 +98,7 @@ workflows:
     when:
       and:
         - equal: [schedule, << pipeline.trigger.type >>]
-        - equal: [main, << pipeline.git.branch >>]
+        - *scheduled-publication-enabled
     jobs:
       - publish-candidate:
           serial-group: opportunity-radar-updater/data-publication
