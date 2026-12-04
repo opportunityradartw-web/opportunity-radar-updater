@@ -28,6 +28,7 @@ class GuardedEntryTests(unittest.TestCase):
         self.counts = dict.fromkeys(publisher.DATASETS, 10)
         self.old = snapshot(self.counts, 2)
         self.client = Mock()
+        self.client.baseline_commit = "c" * 40
         self.client.existing.return_value = (blob_sha(self.old), self.old)
         self.client.put.return_value = "a" * 40
         self.env = {"CIRCLE_BRANCH": "main", "CIRCLE_PROJECT_REPONAME": "opportunity-radar-updater",
@@ -91,7 +92,7 @@ class GuardedEntryTests(unittest.TestCase):
 
     def test_reviewed_drop_allows_fresh_refetch_with_identical_content(self):
         counts = {**self.counts, "6574": 7}
-        approval = review_receipt(snapshot(counts, 1), self.old)["count_review_receipt"]
+        approval = review_receipt(snapshot(counts, 1), self.old, self.client.baseline_commit)["count_review_receipt"]
         candidate = snapshot(counts)
         code, out, _, _, reader = self.invoke(candidate=candidate, approval=approval)
         self.assertEqual(code, 0)
@@ -102,7 +103,7 @@ class GuardedEntryTests(unittest.TestCase):
     def test_review_rejects_changed_baseline_rows_or_source_hash(self):
         counts = {**self.counts, "6574": 7}
         candidate = snapshot(counts)
-        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        approval = review_receipt(candidate, self.old, self.client.baseline_commit)["count_review_receipt"]
         other = snapshot(self.counts, 1)
         for baseline, payload in (
             (other, candidate),
@@ -121,7 +122,7 @@ class GuardedEntryTests(unittest.TestCase):
         counts = {**self.counts, "6574": 7}
         for age in (3, 16):
             candidate = snapshot(counts, age)
-            approval = review_receipt(candidate, self.old)["count_review_receipt"]
+            approval = review_receipt(candidate, self.old, self.client.baseline_commit)["count_review_receipt"]
             code, _, err, _, _ = self.invoke(candidate=candidate, approval=approval)
             self.assertEqual(code, 1)
             self.assertIn("PUBLISH_OR_READBACK_FAILED ValueError", err)
@@ -132,7 +133,7 @@ class GuardedEntryTests(unittest.TestCase):
         candidate = snapshot(counts).replace(
             f"{counts['6574']:064x}".encode(), f"{self.counts['6574']:064x}".encode()
         )
-        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        approval = review_receipt(candidate, self.old, self.client.baseline_commit)["count_review_receipt"]
         for supplied in ("", approval):
             code, _, err, _, _ = self.invoke(candidate=candidate, approval=supplied)
             self.assertEqual(code, 1)
@@ -142,13 +143,22 @@ class GuardedEntryTests(unittest.TestCase):
     def test_receipt_replay_against_published_candidate_does_not_write_again(self):
         counts = {**self.counts, "6574": 7}
         candidate = snapshot(counts)
-        approval = review_receipt(candidate, self.old)["count_review_receipt"]
+        approval = review_receipt(candidate, self.old, self.client.baseline_commit)["count_review_receipt"]
         self.assertEqual(self.invoke(candidate=candidate, approval=approval)[0], 0)
         self.client.existing.return_value = (blob_sha(candidate), candidate)
         code, _, err, _, _ = self.invoke(candidate=snapshot(counts), approval=approval)
         self.assertEqual(code, 1)
         self.assertIn("COUNT_REVIEW_RECEIPT_MISMATCH", err)
         self.client.put.assert_called_once()
+
+    def test_receipt_replay_after_restoring_identical_baseline_bytes(self):
+        candidate = snapshot({**self.counts, "6574": 7})
+        approval = review_receipt(candidate, self.old, self.client.baseline_commit)["count_review_receipt"]
+        self.client.baseline_commit = "d" * 40
+        code, _, err, _, _ = self.invoke(candidate=candidate, approval=approval)
+        self.assertEqual(code, 1)
+        self.assertIn("COUNT_REVIEW_RECEIPT_MISMATCH", err)
+        self.client.put.assert_not_called()
 
     def test_wrong_blob_does_not_write(self):
         self.client.existing.return_value = ("b" * 40, self.old)

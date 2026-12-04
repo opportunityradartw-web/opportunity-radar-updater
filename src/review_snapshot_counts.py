@@ -5,12 +5,13 @@ No credentials, writes, row values, or automatic policy changes.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 from urllib.request import Request, build_opener
 
 from publication_guard import count_review, review_receipt, rows_by_source
-from publish_github_snapshot import BRANCH, DATASETS, FILE, MAX_BYTES, RAW, NoRedirect, validate
+from publish_github_snapshot import API, BRANCH, DATASETS, FILE, MAX_BYTES, RAW, NoRedirect, validate
 
 
 def read_local(path):
@@ -19,16 +20,26 @@ def read_local(path):
 
 
 def read_public_baseline():
-    request = Request(RAW + "/" + BRANCH + "/" + FILE,
+    opener = build_opener(NoRedirect())
+    head_request = Request(API + "/branches/" + BRANCH, headers={
+        "Accept": "application/vnd.github+json",
+        "Cache-Control": "no-cache",
+        "User-Agent": "OpportunityRadarCountReview/1",
+    })
+    with opener.open(head_request, timeout=20) as response:
+        commit = json.loads(response.read(65_536))["commit"]["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("BASELINE_COMMIT")
+    request = Request(RAW + "/" + commit + "/" + FILE,
                       headers={"Accept": "application/json", "Cache-Control": "no-cache",
                                "User-Agent": "OpportunityRadarCountReview/1"})
-    with build_opener(NoRedirect()).open(request, timeout=20) as response:
+    with opener.open(request, timeout=20) as response:
         if response.status != 200:
             raise ValueError("BASELINE_HTTP")
-        return response.read(MAX_BYTES + 1)
+        return commit, response.read(MAX_BYTES + 1)
 
 
-def compare(candidate, previous):
+def compare(candidate, previous, *, baseline_commit=None):
     new_times = validate(candidate, fresh=True)
     old_times = validate(previous)
     new, old = json.loads(candidate), json.loads(previous)
@@ -55,7 +66,7 @@ def compare(candidate, previous):
             "diagnostic_only": True, "time_order_valid": time_order_valid,
             "previous_snapshot_sha256": hashlib.sha256(previous).hexdigest(),
             "candidate_snapshot_sha256": hashlib.sha256(candidate).hexdigest(),
-            **review_receipt(candidate, previous),
+            **review_receipt(candidate, previous, baseline_commit),
             "sources": review}
 
 
@@ -66,8 +77,11 @@ def main():
                         help="Optional local baseline; default is anonymous public data branch")
     args = parser.parse_args()
     try:
-        previous = read_local(args.baseline) if args.baseline is not None else read_public_baseline()
-        result = compare(read_local(args.candidate), previous)
+        if args.baseline is None:
+            commit, previous = read_public_baseline()
+        else:
+            commit, previous = None, read_local(args.baseline)
+        result = compare(read_local(args.candidate), previous, baseline_commit=commit)
     except Exception as exc:
         print(json.dumps({"status": "COUNT_DIAGNOSTIC_UNAVAILABLE",
                           "error_type": type(exc).__name__}), file=sys.stderr)

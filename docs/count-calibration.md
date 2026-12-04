@@ -14,7 +14,7 @@ Local replay with a freshly generated candidate:
 ```sh
 python -B src/review_snapshot_counts.py /path/to/candidate.json --baseline /path/to/previous.json
 ```
-Omit --baseline to read the fixed public data URL anonymously. The candidate
+Omit --baseline to resolve the public data branch head and read its immutable URL anonymously. Local baseline comparisons do not emit a publication receipt. The candidate
 must pass the existing fresh snapshot validator. Do not upload source rows
 or raw files to build artifacts. Retain aggregate log receipts across successive
 existing scheduled runs; compare normal changes and investigate conflicts before
@@ -29,7 +29,7 @@ record the decision and the verify-only job link in the review record.
 Trigger the existing manual publication workflow on main with
 `publish_candidate: true` and the exact `count_review_receipt` from that
 diagnostic. The existing CircleCI approval job and manual publisher context
-still apply. The receipt includes the full baseline bytes' SHA-256 and a
+still apply. The receipt includes the baseline branch commit and full bytes¡¦ SHA-256, plus a
 canonical candidate digest of schema, all three XML hashes and all projected
 rows. Fetch timestamps are excluded from the digest because the approved job
 fetches all feeds again and independently enforces freshness and time order.
@@ -43,8 +43,9 @@ restricted manual Context are the authorization boundary. Verify the allowed
 approvers, project and main-only restriction before using the job. Scheduled
 pipelines run verification only, even if given manual publication parameters.
 Matching source hashes with changed projected rows are rejected, including
-when a receipt is supplied. After restoring exact old bytes, cancel prior
-pending approval workflows before considering a fresh manual trigger. Normal candidates publish
+when a receipt is supplied. Restoring old bytes creates a new commit, so it
+requires a new receipt and approval. Keep writers serialized while preparing
+a rollback. GitHub¡¦s conditional PUT compares the current file blob. Normal candidates publish
 through the existing path with an empty receipt. After a write or readback
 failure, check the remote branch and immutable commit before any further write.
 

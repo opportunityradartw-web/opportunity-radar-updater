@@ -58,7 +58,7 @@ def rows_by_source(snapshot):
     return rows
 
 
-def review_receipt(candidate, baseline):
+def review_receipt(candidate, baseline, baseline_commit):
     snapshot = json.loads(candidate)
     # A fresh refetch may change timestamps. Bind all source bytes and projected rows.
     content = json.dumps({
@@ -68,9 +68,15 @@ def review_receipt(candidate, baseline):
     }, sort_keys=True, separators=(",", ":")).encode("ascii")
     baseline_hash = hashlib.sha256(baseline).hexdigest()
     candidate_hash = hashlib.sha256(content).hexdigest()
-    approval = hashlib.sha256(f"radar-count-review-v1:{baseline_hash}:{candidate_hash}".encode()).hexdigest()
-    return {"baseline_sha256": baseline_hash, "candidate_content_sha256": candidate_hash,
-            "count_review_receipt": approval}
+    result = {"baseline_sha256": baseline_hash, "candidate_content_sha256": candidate_hash}
+    if baseline_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", baseline_commit):
+            raise GuardRejected("BASELINE_COMMIT_INVALID")
+        approval = hashlib.sha256(
+            f"radar-count-review-v2:{baseline_commit}:{baseline_hash}:{candidate_hash}".encode("ascii")
+        ).hexdigest()
+        result.update(baseline_commit=baseline_commit, count_review_receipt=approval)
+    return result
 
 
 class _RoutineClient:
@@ -95,7 +101,7 @@ class _RoutineClient:
         if blob_sha(old) != sha:
             raise GuardRejected("BASELINE_BLOB_MISMATCH")
         review = count_review(self._candidate, old, policy=self._policy)
-        receipt = review_receipt(self._candidate, old)
+        receipt = review_receipt(self._candidate, old, self._client.baseline_commit)
         print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
                          sort_keys=True), flush=True)
         needs_review = any(item["review_required"] for item in review.values())

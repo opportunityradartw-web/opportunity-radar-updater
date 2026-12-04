@@ -25,6 +25,7 @@ class GuardTests(unittest.TestCase):
         self.old = sample(self.counts, 2)
         self.candidate = sample(self.counts)
         self.client = Mock()
+        self.client.baseline_commit = "c" * 40
         self.client.existing.return_value = (blob_sha(self.old), self.old)
         self.client.put.return_value = "a" * 40
         self.reader, self.sleep = Mock(), Mock()
