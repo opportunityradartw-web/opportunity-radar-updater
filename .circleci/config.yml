@@ -129,25 +129,24 @@ jobs:
             timeout 210s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
-  diagnose-local-source:
+  diagnose-tainan-category:
     parameters:
-      source:
+      category:
         type: string
     docker:
-      - image: cimg/python:3.12-browsers
+      - image: cimg/python:3.12
     resource_class: small
     steps:
       - checkout
       - run:
-          name: Verify one source without credentials
+          name: Fetch and validate one official Tainan category
           command: |
             set -eu
             test -z "${RADAR_GITHUB_TOKEN:-}"
             test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
             test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
-            node --version
-            timeout 220s python3 -B src/refresh_local_sources.py --source "<< parameters.source >>"
-          no_output_timeout: 4m
+            timeout 135s python3 -B src/diagnose_tainan_category.py "<< parameters.category >>"
+          no_output_timeout: 3m
 
 workflows:
   verify-only:
@@ -175,39 +174,22 @@ workflows:
               only:
                 - main
                 - /^review\/.+$/
-      - diagnose-local-source:
-          name: local-tainan
-          source: tainan
+              ignore: review/scheduled-publication
+      - diagnose-tainan-category:
+          name: tainan-engineering
+          category: engineering
           filters:
             branches:
               only: review/scheduled-publication
-      - diagnose-local-source:
-          name: local-taichung-plan
-          source: taichung-plan
+      - diagnose-tainan-category:
+          name: tainan-goods
+          category: goods
           filters:
             branches:
               only: review/scheduled-publication
-      - diagnose-local-source:
-          name: local-taichung-land
-          source: taichung-land
-          filters:
-            branches:
-              only: review/scheduled-publication
-      - diagnose-local-source:
-          name: local-fnp-lease
-          source: fnp-lease
-          filters:
-            branches:
-              only: review/scheduled-publication
-      - diagnose-local-source:
-          name: local-taisugar-landscape
-          source: taisugar-landscape
-          filters:
-            branches:
-              only: review/scheduled-publication
-      - diagnose-local-source:
-          name: local-twport-hq
-          source: twport-hq
+      - diagnose-tainan-category:
+          name: tainan-services
+          category: services
           filters:
             branches:
               only: review/scheduled-publication
