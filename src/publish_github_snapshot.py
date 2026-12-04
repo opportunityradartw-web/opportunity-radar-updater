@@ -132,10 +132,12 @@ class GitHub:
 
     def existing(self):
         # Verify branch access first. A missing file is allowed only for initial publication.
-        self.api("/branches/" + BRANCH)
+        self.baseline_commit = self.api("/branches/" + BRANCH)["commit"]["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", self.baseline_commit):
+            raise ValueError("invalid baseline commit")
         print("GITHUB_BRANCH_READ_OK", flush=True)
         try:
-            current = self.api("/contents/" + FILE + "?ref=" + BRANCH)
+            current = self.api("/contents/" + FILE + "?ref=" + self.baseline_commit)
         except HTTPError as exc:
             if exc.code == 404:
                 print("GITHUB_SNAPSHOT_NOT_CREATED_YET", flush=True)

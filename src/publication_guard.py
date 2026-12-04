@@ -51,7 +51,14 @@ def blob_sha(payload):
     return hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\0" + payload).hexdigest()
 
 
-def review_receipt(candidate, baseline):
+def rows_by_source(snapshot):
+    rows = {dataset: Counter() for dataset in DATASETS}
+    for row in snapshot["rows"]:
+        rows[row["dataset"]][tuple(row[field] for field in ("agency", "caseId", "title", "period"))] += 1
+    return rows
+
+
+def review_receipt(candidate, baseline, baseline_commit):
     snapshot = json.loads(candidate)
     # A fresh refetch may change timestamps. Bind all source bytes and projected rows.
     content = json.dumps({
@@ -61,9 +68,15 @@ def review_receipt(candidate, baseline):
     }, sort_keys=True, separators=(",", ":")).encode("ascii")
     baseline_hash = hashlib.sha256(baseline).hexdigest()
     candidate_hash = hashlib.sha256(content).hexdigest()
-    approval = hashlib.sha256(f"radar-count-review-v1:{baseline_hash}:{candidate_hash}".encode()).hexdigest()
-    return {"baseline_sha256": baseline_hash, "candidate_content_sha256": candidate_hash,
-            "count_review_receipt": approval}
+    result = {"baseline_sha256": baseline_hash, "candidate_content_sha256": candidate_hash}
+    if baseline_commit is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", baseline_commit):
+            raise GuardRejected("BASELINE_COMMIT_INVALID")
+        approval = hashlib.sha256(
+            f"radar-count-review-v2:{baseline_commit}:{baseline_hash}:{candidate_hash}".encode("ascii")
+        ).hexdigest()
+        result.update(baseline_commit=baseline_commit, count_review_receipt=approval)
+    return result
 
 
 class _RoutineClient:
@@ -88,10 +101,16 @@ class _RoutineClient:
         if blob_sha(old) != sha:
             raise GuardRejected("BASELINE_BLOB_MISMATCH")
         review = count_review(self._candidate, old, policy=self._policy)
-        receipt = review_receipt(self._candidate, old)
+        receipt = review_receipt(self._candidate, old, self._client.baseline_commit)
         print(json.dumps({"status": "SOURCE_COUNT_REVIEW", "sources": review, **receipt},
                          sort_keys=True), flush=True)
         needs_review = any(item["review_required"] for item in review.values())
+        candidate, baseline = json.loads(self._candidate), json.loads(old)
+        candidate_rows, baseline_rows = rows_by_source(candidate), rows_by_source(baseline)
+        for dataset in sorted(DATASETS):
+            same_hash = candidate["observations"][dataset]["sha256"] == baseline["observations"][dataset]["sha256"]
+            if same_hash and candidate_rows[dataset] != baseline_rows[dataset]:
+                raise GuardRejected("SAME_HASH_PROJECTION_CHANGED")
         if self._approval and (not needs_review or self._approval != receipt["count_review_receipt"]):
             raise GuardRejected("COUNT_REVIEW_RECEIPT_MISMATCH")
         if needs_review and not self._approval:

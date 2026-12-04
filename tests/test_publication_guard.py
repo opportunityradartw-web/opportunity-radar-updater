@@ -13,7 +13,7 @@ def sample(counts, age=0):
     now = datetime.now(timezone.utc) - timedelta(minutes=age)
     observed = now.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S")
     return json.dumps({"schema": 1, "generatedAt": now.isoformat(),
-                       "observations": {k: {"observedAt": observed, "sha256": "a" * 64} for k in DATASETS},
+                       "observations": {k: {"observedAt": observed, "sha256": f"{counts[k]:064x}"} for k in DATASETS},
                        "rows": [{"dataset": k, "title": "synthetic", "agency": "synthetic", "caseId": str(i), "period": "synthetic"}
                                 for k in sorted(DATASETS) for i in range(counts[k])]}).encode()
 
@@ -25,6 +25,7 @@ class GuardTests(unittest.TestCase):
         self.old = sample(self.counts, 2)
         self.candidate = sample(self.counts)
         self.client = Mock()
+        self.client.baseline_commit = "c" * 40
         self.client.existing.return_value = (blob_sha(self.old), self.old)
         self.client.put.return_value = "a" * 40
         self.reader, self.sleep = Mock(), Mock()

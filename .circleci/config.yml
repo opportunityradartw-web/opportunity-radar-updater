@@ -33,6 +33,9 @@ jobs:
           no_output_timeout: 4m
   publish-candidate:
     parameters:
+      scheduled:
+        type: boolean
+        default: false
       count_review_receipt:
         type: string
         default: ""
@@ -49,8 +52,18 @@ jobs:
           environment:
             RADAR_COUNT_POLICY: '{"6574":0,"7260":0,"7261":0}'
             COUNT_REVIEW_RECEIPT: << parameters.count_review_receipt >>
+            SCHEDULED_PUBLICATION: "<< parameters.scheduled >>"
           command: |
             set -eu
+            if [ "$SCHEDULED_PUBLICATION" = true ]; then
+              test -z "$COUNT_REVIEW_RECEIPT"
+              test -z "${RADAR_GITHUB_TOKEN:-}"
+              export RADAR_GITHUB_TOKEN="${RADAR_SCHEDULED_GITHUB_TOKEN:?scheduled publisher context missing}"
+              unset RADAR_SCHEDULED_GITHUB_TOKEN
+            else
+              test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
+              : "${RADAR_GITHUB_TOKEN:?manual publisher context missing}"
+            fi
             work="$(mktemp -d)"
             trap 'rm -rf "$work"' EXIT
             timeout 180s python3 -B src/refresh_notices.py --output "$work/notices.json"
@@ -114,3 +127,4 @@ workflows:
       - publish-candidate:
           serial-group: opportunity-radar-updater/data-publication
           context: radar-snapshot-scheduled-publisher
+          scheduled: true
