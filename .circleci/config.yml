@@ -5,6 +5,10 @@ parameters:
     type: boolean
     default: false
 
+  scheduled_context_probe:
+    type: boolean
+    default: false
+
   canary_probe:
     type: boolean
     default: false
@@ -13,6 +17,20 @@ parameters:
     default: false
 
 jobs:
+  empty-publisher-context-probe:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - run:
+          name: Check no publisher credentials are present
+          command: |
+            set -eu
+            if [ -n "${RADAR_GITHUB_TOKEN:-}" ] || [ -n "${RADAR_SCHEDULED_GITHUB_TOKEN:-}" ]; then
+              printf '%s\n' 'EMPTY_CONTEXT_PROBE_REJECTED' >&2
+              exit 1
+            fi
+            printf '%s\n' 'EMPTY_CONTEXT_PROBE_OK'
   canary-marker:
     docker:
       - image: cimg/python:3.12
@@ -112,3 +130,25 @@ workflows:
           context: radar-schedule-canary
           requires:
             - approve-canary
+
+  scheduled-context-probe:
+    when:
+      and:
+        - << pipeline.parameters.scheduled_context_probe >>
+        - not: << pipeline.parameters.publish_candidate >>
+    jobs:
+      - empty-publisher-context-probe:
+          name: scheduled-context-control
+          filters:
+            branches:
+              only:
+                - main
+                - review/empty-scheduled-context-main
+      - empty-publisher-context-probe:
+          name: scheduled-context-restricted
+          context: radar-snapshot-scheduled-publisher
+          filters:
+            branches:
+              only:
+                - main
+                - review/empty-scheduled-context-main
