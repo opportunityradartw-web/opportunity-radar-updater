@@ -154,17 +154,47 @@ class GitHub:
         if current.get("type") != "file" or current.get("encoding") != "base64":
             raise ValueError("existing snapshot unavailable")
         previous = base64.b64decode(current["content"].replace("\n", ""), validate=True)
-        return current["sha"], previous
+        self._baseline_blob = current["sha"]
+        return self._baseline_blob, previous
 
     def put(self, payload, sha):
-        body = {"message": "Publish verified procurement snapshot [skip ci]", "branch": BRANCH,
-                "content": base64.b64encode(payload).decode("ascii")}
-        if sha is not None:
-            body["sha"] = sha  # GitHub rejects an outdated blob SHA; never force write.
-        result = self.api("/contents/" + FILE, method="PUT", data=body)
-        commit = result["commit"]["sha"]
-        if not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("invalid commit receipt")
+        # A file blob alone cannot distinguish a rollback to identical bytes.
+        # GitHub performs the expectedHeadOid check atomically with the commit.
+        baseline = getattr(self, "baseline_commit", None)
+        if (getattr(self, "_write_attempted", False) or type(baseline) is not str
+                or not re.fullmatch(r"[0-9a-f]{40}", baseline)
+                or type(sha) is not str or sha != getattr(self, "_baseline_blob", None)):
+            raise ValueError("UNVERIFIED_ATOMIC_WRITE")
+        validate(payload, fresh=True)
+        self._write_attempted = True
+        body = {"query": "mutation RadarPublish($input: CreateCommitOnBranchInput!) { "
+                         "createCommitOnBranch(input: $input) { commit { oid } } }",
+                "variables": {"input": {
+                    "branch": {"repositoryNameWithOwner": REPO, "refName": "refs/heads/" + BRANCH},
+                    "expectedHeadOid": baseline,
+                    "message": {"headline": "Publish verified procurement snapshot [skip ci]"},
+                    "fileChanges": {"additions": [{"path": FILE,
+                                    "contents": base64.b64encode(payload).decode("ascii")}]}}}}
+        request = Request("https://api.github.com/graphql", method="POST",
+                          data=json.dumps(body).encode("utf-8"),
+                          headers={"Authorization": "Bearer " + self.token,
+                                   "Accept": "application/json",
+                                   "Content-Type": "application/json",
+                                   "User-Agent": "OpportunityRadarPublisher/2"})
+        # Never retry a mutation; a network failure can have an unknown outcome.
+        with self.opener.open(request, timeout=25) as response:
+            raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("ATOMIC_RESPONSE_SIZE")
+        result = json.loads(raw)
+        if not isinstance(result, dict) or result.get("errors"):
+            raise ValueError("ATOMIC_COMMIT_REJECTED")
+        try:
+            commit = result["data"]["createCommitOnBranch"]["commit"]["oid"]
+        except (KeyError, TypeError):
+            raise ValueError("INVALID_ATOMIC_COMMIT_RECEIPT") from None
+        if type(commit) is not str or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("INVALID_ATOMIC_COMMIT_RECEIPT")
         return commit
 
 
