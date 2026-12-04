@@ -1,0 +1,39 @@
+name: Updater regression (read-only)
+
+on:
+  push:
+    branches:
+      - main
+      - 'review/**'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: github.repository == 'opportunityradartw-web/opportunity-radar-updater' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: updater-regression-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Python 3.12
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Synthetic regression only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python --version
+          printf 'RADAR_CI_COMMIT=%s\n' "$GITHUB_SHA"
+          PYTHONPATH=src python -B -m unittest discover -s tests -v
+          printf 'RADAR_CI_PASSED=%s\n' "$GITHUB_SHA"
+          printf '## Updater synthetic regression passed\n\nCommit: `%s`\n\nNo live feed or publish authorization.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

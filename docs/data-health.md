@@ -1,0 +1,2 @@
+# 資料健康告警（候選，尚未啟用）
+唯讀 review_snapshot_counts.py 保留原 JSON status、sources 及收據。新增 candidate_readiness（CANDIDATE_VALID、REVIEW_REQUIRED、BLOCKED）、固定 reasons、public_snapshot_age_seconds、public_snapshot_stale（以最早實際觀察時間滿48小時）、publication_authorized=false。候選 CI 成功只代表驗證程序完成，不表示已發布。排程 main 的 verify-only 使用 --require-healthy：0 健康；1 診斷不可用；3 筆數待審；4 公開快照過期；5 時序或同雜湊投影衝突；多種異常同時發生以 BLOCKED、REVIEW、STALE 順序回報 exit，JSON 保留全部原因。來源抓取或 timeout 原有非零退出保持。未改正式排程及通知管道；合併核准後才會讓既有排程反映異常。外部 email/通知送達須另行驗收。不得把告警當成核准，也不得因公開快照老化放寬零縮水政策。無新付費服務或憑證。
