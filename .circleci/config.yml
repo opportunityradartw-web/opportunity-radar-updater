@@ -5,7 +5,22 @@ parameters:
     type: boolean
     default: false
 
+  canary_probe:
+    type: boolean
+    default: false
+  canary_approval_probe:
+    type: boolean
+    default: false
+
 jobs:
+  canary-marker:
+    docker:
+      - image: cimg/python:3.12
+    resource_class: small
+    steps:
+      - run:
+          name: Emit isolated Canary marker
+          command: printf '%s\n' 'RADAR_CANARY_OK'
   verify-only:
     docker:
       - image: cimg/python:3.12
@@ -73,3 +88,27 @@ workflows:
           filters:
             branches:
               only: main
+
+  canary-context-probe:
+    when:
+      or:
+        - equal: [schedule, << pipeline.trigger.type >>]
+        - << pipeline.parameters.canary_probe >>
+    jobs:
+      - canary-marker:
+          name: canary-control
+      - canary-marker:
+          name: canary-restricted
+          context: radar-schedule-canary
+  canary-approval-probe:
+    when: << pipeline.parameters.canary_approval_probe >>
+    jobs:
+      - canary-marker:
+          name: canary-approval-control
+      - approve-canary:
+          type: approval
+      - canary-marker:
+          name: canary-approved-restricted
+          context: radar-schedule-canary
+          requires:
+            - approve-canary
