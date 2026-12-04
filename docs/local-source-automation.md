@@ -1,3 +1,7 @@
 # 六來源自動更新候選（未啟用）
 沿用網站候選 c4bc08e09e040f7f4b4fedf4e6250cf1aa3c61e1 已公開六份投影及必要抓取/讀取模組；不帶私人歷史、原始來源檔、帳號或憑證。沿用現有 CircleCI schedule 與 data 分支，六來源各自比較固定 branch head 的上次成功資料；初次缺檔使用已公開固定 seed 並驗 hash。只寫入通過實際 reader 及前版比較的投影，拒絕縮水（臺南七日滾動視窗除外），每次只提交一次多檔原子 mutation，匿名固定與浮動讀回。來源失敗不覆寫；全失敗仍允許工程會正常更新；寫入狀態不明則停，不重試。
 verify-only 需六源全成功才綠燈；不含憑證、不寫入。正式模式仍須通過既有排程 ID/Context/權限門檻，未改外部設定。網站需對應 PR #10 的 GitHub 浮動讀取及同源備援；正式啟用前驗證隔離寫入、實際 schedule、免費額度。
+
+
+## 一次性分源診斷
+候選兩次 CircleCI failure，GitHub Actions job 無步驟、日誌 HTTP 404，不能推斷根因。此候選改為已在私人 CI 使用的 Python browsers image；review/scheduled-publication 分別回報 PCC/合成測試及六個來源的唯讀狀態，避免盲重跑。僅候選分支有分源 jobs；main 仍在原 job 驗六源。GitHub Actions 改手動，避免重複執行。定位根因後移除臨時分源 jobs。沒有調整資料政策、外部排程、Context、權限或正式 data。

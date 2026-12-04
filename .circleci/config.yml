@@ -47,7 +47,7 @@ jobs:
           command: printf '%s\n' 'RADAR_CANARY_OK'
   verify-only:
     docker:
-      - image: cimg/python:3.12-node
+      - image: cimg/python:3.12-browsers
     resource_class: small
     steps:
       - run:
@@ -81,7 +81,10 @@ jobs:
           no_output_timeout: 4m
       - run:
           name: Verify six independent local sources (no publication)
-          command: timeout 1000s python3 -B src/refresh_local_sources.py
+          command: |
+            if [ "$CIRCLE_BRANCH" != "review/scheduled-publication" ]; then
+              timeout 1000s python3 -B src/refresh_local_sources.py
+            fi
           no_output_timeout: 5m
   publish-candidate:
     parameters:
@@ -92,7 +95,7 @@ jobs:
         type: string
         default: ""
     docker:
-      - image: cimg/python:3.12-node
+      - image: cimg/python:3.12-browsers
     resource_class: small
     steps:
       - checkout
@@ -126,6 +129,26 @@ jobs:
             timeout 210s python3 -B src/publish_github_snapshot.py "$work/notices.json" --count-review-receipt="$COUNT_REVIEW_RECEIPT"
           no_output_timeout: 6m
 
+  diagnose-local-source:
+    parameters:
+      source:
+        type: string
+    docker:
+      - image: cimg/python:3.12-browsers
+    resource_class: small
+    steps:
+      - checkout
+      - run:
+          name: Verify one source without credentials
+          command: |
+            set -eu
+            test -z "${RADAR_GITHUB_TOKEN:-}"
+            test -z "${RADAR_SCHEDULED_GITHUB_TOKEN:-}"
+            test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
+            node --version
+            timeout 220s python3 -B src/refresh_local_sources.py --source "<< parameters.source >>"
+          no_output_timeout: 4m
+
 workflows:
   verify-only:
     when:
@@ -152,6 +175,42 @@ workflows:
               only:
                 - main
                 - /^review\/.+$/
+      - diagnose-local-source:
+          name: local-tainan
+          source: tainan
+          filters:
+            branches:
+              only: review/scheduled-publication
+      - diagnose-local-source:
+          name: local-taichung-plan
+          source: taichung-plan
+          filters:
+            branches:
+              only: review/scheduled-publication
+      - diagnose-local-source:
+          name: local-taichung-land
+          source: taichung-land
+          filters:
+            branches:
+              only: review/scheduled-publication
+      - diagnose-local-source:
+          name: local-fnp-lease
+          source: fnp-lease
+          filters:
+            branches:
+              only: review/scheduled-publication
+      - diagnose-local-source:
+          name: local-taisugar-landscape
+          source: taisugar-landscape
+          filters:
+            branches:
+              only: review/scheduled-publication
+      - diagnose-local-source:
+          name: local-twport-hq
+          source: twport-hq
+          filters:
+            branches:
+              only: review/scheduled-publication
   manual-publish:
     when:
       and:

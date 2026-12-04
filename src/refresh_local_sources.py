@@ -83,9 +83,9 @@ def refresh_one(name, head, directory):
         print(json.dumps({"source": name, "status": "RETAIN_PREVIOUS", "error": type(exc).__name__}), flush=True)
         return None
 
-def collect(head, directory):
+def collect(head, directory, names=NAMES):
     updates = {}
-    for name in NAMES:
+    for name in names:
         stage = directory / name
         stage.mkdir()
         candidate = refresh_one(name, head, stage)
@@ -96,8 +96,11 @@ def collect(head, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true")
+    parser.add_argument("--source", choices=NAMES, help="Single-source read-only diagnosis")
     args = parser.parse_args()
     if args.publish:
+        if args.source:
+            raise ValueError('PARTIAL_PUBLISH_NOT_ALLOWED')
         if (os.environ.get("CIRCLE_BRANCH"), os.environ.get("CIRCLE_PROJECT_REPONAME"),
             os.environ.get("CIRCLE_PROJECT_USERNAME"), os.environ.get("SCHEDULED_PUBLICATION")) != (
                 "main", "opportunity-radar-updater", "opportunityradartw-web", "true"):
@@ -112,10 +115,11 @@ def main():
             raise ValueError("VERIFY_MUST_BE_CREDENTIAL_FREE")
         head = branch_head()
     with TemporaryDirectory(prefix="radar-local-") as tmp:
-        updates = collect(head, Path(tmp))
-        print(json.dumps({"status": "LOCAL_SOURCE_SUMMARY", "verified": len(updates), "expected": len(NAMES)}), flush=True)
+        names = (args.source,) if args.source else NAMES
+        updates = collect(head, Path(tmp), names)
+        print(json.dumps({"status": "LOCAL_SOURCE_SUMMARY", "verified": len(updates), "expected": len(names)}), flush=True)
         if not args.publish:
-            return int(len(updates) != len(NAMES))
+            return int(len(updates) != len(names))
         if not updates:
             return 0
         commit = client.commit_files(updates)
