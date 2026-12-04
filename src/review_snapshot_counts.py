@@ -3,6 +3,7 @@
 No credentials, writes, row values, or automatic policy changes.
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
@@ -60,10 +61,24 @@ def compare(candidate, previous, *, baseline_commit=None):
         })
     time_order_valid = new_times[0] > old_times[0] and all(
         new_times[1][key] >= old_times[1][key] for key in DATASETS)
-    needs_review = not time_order_valid or any(
-        item["review_required"] or item["same_hash_projection_changed"] for item in review.values())
+    reasons = []
+    if not time_order_valid:
+        reasons.append("TIME_ORDER_INVALID")
+    if any(item["same_hash_projection_changed"] for item in review.values()):
+        reasons.append("SAME_HASH_PROJECTION_CHANGED")
+    if any(item["review_required"] for item in review.values()):
+        reasons.append("SOURCE_COUNT_DROP")
+    needs_review = bool(reasons)
+    hard_block = any(reason != "SOURCE_COUNT_DROP" for reason in reasons)
+    oldest = min(old_times[1].values())
+    age = max(0, int((datetime.now(timezone.utc) - oldest).total_seconds()))
+    stale = age >= 48 * 3600
+    readiness = "BLOCKED" if hard_block else "REVIEW_REQUIRED" if needs_review else "CANDIDATE_VALID"
     return {"status": "REVIEW_REQUIRED" if needs_review else "NO_COUNT_DROP_OBSERVED",
             "diagnostic_only": True, "time_order_valid": time_order_valid,
+            "candidate_readiness": readiness, "reasons": reasons,
+            "public_snapshot_age_seconds": age, "public_snapshot_stale": stale,
+            "publication_authorized": False,
             "previous_snapshot_sha256": hashlib.sha256(previous).hexdigest(),
             "candidate_snapshot_sha256": hashlib.sha256(candidate).hexdigest(),
             **review_receipt(candidate, previous, baseline_commit),
@@ -75,6 +90,8 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--baseline", type=Path,
                         help="Optional local baseline; default is anonymous public data branch")
+    parser.add_argument("--require-healthy", action="store_true",
+                        help="Return nonzero for review, blocked candidate or stale public snapshot")
     args = parser.parse_args()
     try:
         if args.baseline is None:
@@ -87,7 +104,15 @@ def main():
                           "error_type": type(exc).__name__}), file=sys.stderr)
         return 1
     print(json.dumps(result, sort_keys=True), flush=True)
-    # Review is an observation, not a write authorization. Keep collecting evidence.
+    # Candidate CI can pass while operational data health is degraded.
+    # The strict scheduled main check exposes degradation as a nonzero job status.
+    if args.require_healthy:
+        if result["candidate_readiness"] == "BLOCKED":
+            return 5
+        if result["candidate_readiness"] == "REVIEW_REQUIRED":
+            return 3
+        if result["public_snapshot_stale"]:
+            return 4
     return 0
 
 
