@@ -21,6 +21,7 @@
 5. API 成功後記錄 COMMITTED_READBACK_PENDING、commit SHA；從 commit 固定 URL 及 data 浮動 URL 匿名讀回，核對 CORS、逐位元組一致與 GITHUB_READBACK_VERIFIED。若寫入逾時或讀回失敗，可能已提交；先核對遠端 commit，不盲目重跑、不宣稱舊快照仍為分支頭。
 
 ## 待整合：原子發布與定期更新
+- **2026-12-05 安全發布門檻（P0，未通過）：** 定期 Context 無憑證補測尚未通過全部拒絕情境（含重跑隔離）；詳見 [CircleCI 驗收紀錄](circleci-validation.md#2026-12-05-驗收狀態臺灣時間)。先修正並通過獨立負向測試，維持現行唯讀排程，不填入正式定期發布憑證、不啟用自動寫入；本次 GitHub main 與 data 未變。
 - [#2 定期發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/2) 與 [#4 人工發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/4)：審查共用發布核心及合併順序；候選以分支 HEAD 條件寫入（expectedHeadOid）防止 ABA，無退回舊 API 或重試寫入。先驗最新 SHA、真實 token、並行衝突、回退後重放、匿名讀回。
 - 人工縮水審查與定期窄幅自動確認屬候選，未整合前仍用 main 規則。定期不能沿用人工收據；異常、衝突、較大或多來源縮水保留有效資料，不推測下架原因。
 - 五組其他機關來源自動更新屬候選；依各來源權利、投影、實際 reader、時間、完整性與失敗保留驗證；區分全成功、部分失敗、全失敗及無變更，記錄獨立的發布結果。不得把缺資料當零筆。
