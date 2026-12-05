@@ -12,7 +12,7 @@
 - data：公開 JSON 快照；[浮動資料 URL](https://raw.githubusercontent.com/opportunityradartw-web/opportunity-radar-updater/data/data/notices.json)。資料已存在，不表示定期發布已完成。
 - CircleCI：主要唯讀驗證與受控人工發布環境；既有唯讀排程已有執行證據。最新排程、限制與驗收結果以實際平台證據為準。
 - GitHub Actions：手動備援，不作自動發布。
-- 定期正式寫入仍待候選整合、安全驗收及獨立核准。參見 [#2 定期發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/2) 與 [#4 人工發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/4)。
+- 定期正式寫入仍待候選整合、安全驗收及獨立核准。2026-12-05 無憑證排程正向與人工新觸發拒絕已通過，但重跑隔離補測未通過（P0），維持唯讀；不得啟用正式定期發布憑證。參見 [#2 定期發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/2) 與 [#4 人工發布](https://github.com/opportunityradartw-web/opportunity-radar-updater/pull/4)。
 
 ## 安全與營運
 - 預設唯讀，人工發布須核准；三來源同進同退，驗證失敗保留最後有效快照與原觀察時間。不得以缺資料當零筆、以歷史成功當本次驗收。
